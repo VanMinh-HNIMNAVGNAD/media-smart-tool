@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hasDownloadableContent, needsYtdlpDownload, noDownloadableContentReason, splitByDownloader } from './media.js'
+import { hasDownloadableContent, needsYtdlpDownload, noDownloadableContentReason, orderPrefix, splitByDownloader } from './media.js'
 
 test('kết quả có luồng hoặc tệp là tải được', () => {
   assert.equal(hasDownloadableContent({ streams: [{ formatId: 'best' }] }), true)
@@ -81,4 +81,12 @@ test('không lấy chính link tệp/luồng làm Referer khi tải', async () =
     'https://phim.x/tap-1',
     'luồng tìm thấy trong trang phim vẫn cần Referer là trang đó'
   )
+})
+
+test('số thứ tự đầu tên tệp xếp đúng thứ tự khi sắp theo tên', () => {
+  assert.equal(orderPrefix(1, 5), '001_')
+  assert.equal(orderPrefix(42, 120), '042_')
+  assert.equal(orderPrefix(7, 1500), '0007_')
+  const names = [10, 2, 1, 100, 9].map((i) => `${orderPrefix(i, 100)}x.jpg`)
+  assert.deepEqual([...names].sort(), ['001_x.jpg', '002_x.jpg', '009_x.jpg', '010_x.jpg', '100_x.jpg'])
 })

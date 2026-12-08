@@ -50,6 +50,7 @@ import {
   mediaNote,
   needsYtdlpDownload,
   noDownloadableContentReason,
+  orderPrefix,
   splitByDownloader,
 } from '../utils/media'
 import { checkTrimRange, containerNote, embedSubtitleLangs, optionLimits } from '../utils/downloadOptions'
@@ -89,6 +90,8 @@ function sanitizeFilenamePart(str, fallback = 'image') {
  * - Nếu media ID không tồn tại: dùng cơ chế collision-safe (ví dụ: image_001.jpg)
  * - Đảm bảo mỗi selected media trong một batch phải có filename unique (không trùng lặp)
  * - Filename hợp lệ trên Linux, loại bỏ ký tự nguy hiểm, chống path traversal, extension đúng
+ * - `img.filePrefix` (số thứ tự "001_" — xem `numberInPageOrder`) đứng đầu tên để thư
+ *   mục tải về sắp theo tên là đúng thứ tự trên trang
  */
 function generateBatchMediaFilenames(items, defaultReferer = null) {
   const usedNames = new Set()
@@ -126,10 +129,11 @@ function generateBatchMediaFilenames(items, defaultReferer = null) {
     }
 
     // 4. Đảm bảo 100% unique trong batch
-    let candidate = `${baseName}.${ext}`
+    const prefix = img.filePrefix || ''
+    let candidate = `${prefix}${baseName}.${ext}`
     let counter = 1
     while (usedNames.has(candidate)) {
-      candidate = `${baseName}_${counter}.${ext}`
+      candidate = `${prefix}${baseName}_${counter}.${ext}`
       counter++
     }
     usedNames.add(candidate)
@@ -140,6 +144,16 @@ function generateBatchMediaFilenames(items, defaultReferer = null) {
       referer: img.referer || defaultReferer || null,
     }
   })
+}
+
+/**
+ * Gắn số thứ tự theo đúng thứ tự trên trang (`filePrefix`: "001_", "002_"…) cho các
+ * mục sắp tải vào cùng một thư mục — đánh số TRƯỚC khi tách ảnh (curl) và video
+ * (yt-dlp) để hai nhóm vẫn xen kẽ đúng như trên trang. Tải một tệp thì không đánh số.
+ */
+function numberInPageOrder(items) {
+  const total = items.length
+  return items.map((item, i) => ({ ...item, filePrefix: total > 1 ? orderPrefix(i + 1, total) : '' }))
 }
 
 // Các dòng/ô dưới đây được `memo`: trước đây mỗi sự kiện tiến trình tải vẽ lại toàn
@@ -1265,6 +1279,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
           videoFormat: videoContainer !== 'auto' ? videoContainer : undefined,
           taskId: subTaskId,
           platform: item.platform || platform,
+          filePrefix: item.filePrefix,
         })
         if (!videoRes?.success) {
           throw new Error(videoRes?.message || `Không tải được video thứ ${index + 1}`)
@@ -1345,7 +1360,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
 
     // Trang chứa bài viết: máy chủ ảnh hay chặn tải khi thiếu Referer đúng trang
     const pageReferer = media?.referer || media?.originalUrl
-    const { direct, viaYtdlp } = splitByDownloader(itemsToDownload)
+    const numbered = numberInPageOrder(itemsToDownload)
+    const { direct, viaYtdlp } = splitByDownloader(numbered)
     let unlisten = null
     try {
       if (viaYtdlp.length > 0) {
@@ -1363,6 +1379,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
             url: img.url,
             title: img.title || (viaYtdlp.length > 1 ? `${media?.title || 'video'} (video ${i + 1})` : media?.title),
             referer: pageReferer,
+            filePrefix: img.filePrefix,
           })),
           asZip,
           platform: media?.platform,
@@ -1406,7 +1423,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
       }
 
       const itemsPayload = generateBatchMediaFilenames(
-        itemsToDownload.map((img) => ({
+        numbered.map((img) => ({
           ...img,
           referer: pageReferer,
         })),
@@ -1585,31 +1602,43 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
     // Một mục lỗi (link hết hạn, video bị chặn...) không được làm hỏng cả gói ZIP:
     // ghi lại rồi tải tiếp, cuối cùng nén những gì đã tải được.
     try {
-      const imageItems = itemsToDownload.flatMap((media) =>
-        (media.images || [])
-          .filter((image) => image.type === 'image' || image.type === 'gif')
-          .map((image) => ({
-            ...image,
-            referer: media.referer || media.originalUrl,
-            title: image.title || media.title || 'image',
-          }))
+      // Giữ đúng thứ tự: từng link theo thứ tự đã chọn, trong mỗi link là thứ tự ảnh/video
+      // trên trang; đánh số trên cả danh sách rồi mới tách ảnh (curl) / video (yt-dlp).
+      // Mỗi video của bài đăng là một mục tải riêng (bài có 3 video tải đủ 3). Video đi
+      // qua yt-dlp với URL gốc vì stream URL của YouTube là URL ký tạm thời và thường là
+      // HLS playlist.
+      const ordered = numberInPageOrder(
+        itemsToDownload.flatMap((media) => {
+          const files = media.images || []
+          const videos = files.filter((image) => image.type === 'video')
+          if (files.length === 0) {
+            return [{ kind: 'video', url: media.originalUrl || media.url, title: media.title, platform: media.platform }]
+          }
+          return files.flatMap((image) => {
+            if (image.type === 'image' || image.type === 'gif') {
+              return [{
+                ...image,
+                kind: 'file',
+                referer: media.referer || media.originalUrl,
+                title: image.title || media.title || 'image',
+              }]
+            }
+            if (image.type === 'video') {
+              const i = videos.indexOf(image)
+              return [{
+                kind: 'video',
+                url: image.url,
+                title: videos.length > 1 ? `${media.title || 'media'} (video ${i + 1})` : media.title,
+                referer: media.referer || media.originalUrl,
+                platform: media.platform,
+              }]
+            }
+            return []
+          })
+        })
       )
-      // Mỗi video của bài đăng là một mục tải riêng. Trước đây chỉ lấy video ĐẦU
-      // TIÊN (find) nên bài có 3 video chỉ tải về 1. Video đi qua yt-dlp với URL gốc vì
-      // stream URL của YouTube là URL ký tạm thời và thường là HLS playlist.
-      const videoItems = itemsToDownload.flatMap((media) => {
-        const videos = (media.images || []).filter((image) => image.type === 'video')
-        if (videos.length > 0) {
-          return videos.map((image, i) => ({
-            url: image.url,
-            title: videos.length > 1 ? `${media.title || 'media'} (video ${i + 1})` : media.title,
-            referer: media.referer || media.originalUrl,
-            platform: media.platform,
-          }))
-        }
-        if (media.images?.length > 0) return []
-        return [{ url: media.originalUrl || media.url, title: media.title, platform: media.platform }]
-      })
+      const imageItems = ordered.filter((entry) => entry.kind === 'file')
+      const videoItems = ordered.filter((entry) => entry.kind === 'video')
 
       const outcome = await downloadIntoAlbum({
         taskId,

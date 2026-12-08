@@ -83,6 +83,10 @@ pub struct DownloadOptions {
     /// Nền tảng do engine bóc tách nhận diện (youtube, tiktok...), để ghi lịch sử.
     #[serde(default)]
     pub platform: Option<String>,
+    /// Số thứ tự đặt trước tên tệp (vd. "007_") khi video thuộc một album: tệp trong
+    /// thư mục xếp theo đúng thứ tự trên trang. Chỉ giữ chữ số và "_".
+    #[serde(default, alias = "filePrefix")]
+    pub file_prefix: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -805,6 +809,18 @@ impl DownloaderService {
         msg
     }
 
+    /// Tiền tố thứ tự an toàn cho template yt-dlp: chỉ chữ số và "_" (không có "%" để
+    /// yt-dlp hiểu nhầm thành trường), tối đa 8 ký tự; tiền tố không có số thì bỏ.
+    fn order_prefix(raw: Option<&str>) -> String {
+        let kept: String = raw
+            .unwrap_or("")
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == '_')
+            .take(8)
+            .collect();
+        if kept.chars().any(|c| c.is_ascii_digit()) { kept } else { String::new() }
+    }
+
     /// Dựng lệnh yt-dlp cho một lượt tải (mỗi lần thử cần một `Command` mới).
     /// `recode_container`: lượt thử lại sau khi đổi vỏ sang định dạng đã chọn thất bại
     /// (xem `remux_fallback_container`) — chuyển mã thay vì chỉ đổi vỏ.
@@ -823,7 +839,10 @@ impl DownloaderService {
         // đề, tệp tách chương) đều nằm trong thư mục tải. Nếu dùng đường dẫn tuyệt
         // đối trong `-o` thì template "chapter:" mặc định vẫn là tương đối và các tệp
         // tách chương bị ghi ra thư mục làm việc hiện tại của ứng dụng.
-        let output_template = "%(title).60s [%(id).50s].%(ext)s";
+        let output_template = format!(
+            "{}%(title).60s [%(id).50s].%(ext)s",
+            Self::order_prefix(opts.file_prefix.as_deref())
+        );
         let chapter_template =
             "chapter:%(title).50s - %(section_number)03d %(section_title).40s [%(id).50s].%(ext)s";
 
@@ -831,7 +850,7 @@ impl DownloaderService {
         let mut cmd = BinaryManager::ytdlp_command(ytdlp_path);
         cmd.arg(&opts.url);
         cmd.arg("-P").arg(dest_folder);
-        cmd.arg("-o").arg(output_template);
+        cmd.arg("-o").arg(&output_template);
         cmd.arg("-o").arg(chapter_template);
         cmd.arg("--no-playlist");
         cmd.arg("--trim-filenames").arg("140");
@@ -5739,6 +5758,30 @@ mod tests {
             "ERROR: [youtube] abc: Sign in to confirm your age. Use --cookies-from-browser or --cookies for the authentication.",
         ])));
         assert!(!D::is_browser_cookie_failure(&lines(&["ERROR: [instagram] x: login required"])));
+    }
+
+    #[test]
+    fn album_videos_get_the_order_prefix_in_their_file_name() {
+        let args_of = |cmd: &tokio::process::Command| -> Vec<String> {
+            cmd.as_std().get_args().map(|a| a.to_string_lossy().to_string()).collect()
+        };
+        let dir = std::env::temp_dir();
+        let ytdlp = std::path::Path::new("/usr/bin/true");
+        let template_of = |prefix: Option<&str>| -> String {
+            let opts = super::DownloadOptions {
+                url: "https://example.com/v".to_string(),
+                file_prefix: prefix.map(str::to_string),
+                ..Default::default()
+            };
+            let args = args_of(&D::build_ytdlp_command(ytdlp, &dir, &opts, None, &super::CookieArg::None, None, false));
+            let at = args.iter().position(|a| a == "-o").expect("có -o");
+            args[at + 1].clone()
+        };
+        assert_eq!(template_of(None), "%(title).60s [%(id).50s].%(ext)s");
+        assert_eq!(template_of(Some("007_")), "007_%(title).60s [%(id).50s].%(ext)s");
+        // Không cho chèn trường / đường dẫn vào template
+        assert_eq!(template_of(Some("%(id)s/../12_")), "12_%(title).60s [%(id).50s].%(ext)s");
+        assert_eq!(template_of(Some("abc_")), "%(title).60s [%(id).50s].%(ext)s");
     }
 
     #[test]

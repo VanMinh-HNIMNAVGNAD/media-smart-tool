@@ -223,6 +223,7 @@ export async function startNativeDownload({
   useAria2c = false,
   taskId = null,
   platform = null,
+  filePrefix = null,
 }) {
   const targetBrowser = browser !== null ? browser : getActiveBrowser()
   const customDir = destDir || null
@@ -257,6 +258,7 @@ export async function startNativeDownload({
         use_aria2c: Boolean(useAria2c),
         task_id: taskId || null,
         platform: platform || null,
+        file_prefix: filePrefix || null,
       },
     })
   } catch (err) {

@@ -25,7 +25,7 @@ import { DownloadTaskList } from './DownloadProgressCard'
 import { useDownloadTasks, parseSpeed, formatSpeed } from '../hooks/useDownloadTasks'
 import { useStableCallback } from '../hooks/useStableCallback'
 import { describeError, errorText, previewCountOf, previewNote } from '../utils/messages'
-import { concurrentFragmentsFor } from '../utils/media'
+import { concurrentFragmentsFor, orderPrefix } from '../utils/media'
 import { containerNote, optionLimits } from '../utils/downloadOptions'
 import { errorToast, openFolderAction, savedToast } from '../utils/toasts'
 
@@ -594,6 +594,11 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
     const targetDir = await pickTargetDir('Đã huỷ vì chưa chọn thư mục lưu')
     if (targetDir === null) return
 
+    // Số thứ tự "001_" đầu tên tệp theo đúng thứ tự trong danh sách của tài khoản
+    // (đánh số trước khi tách ảnh / video) để thư mục sắp theo tên là đúng thứ tự.
+    const prefixOf = new Map(
+      itemsToDownload.map((it, i) => [it, itemsToDownload.length > 1 ? orderPrefix(i + 1, itemsToDownload.length) : ''])
+    )
     const videoItems = itemsToDownload.filter((it) => it.type === 'video')
     const imageItems = itemsToDownload.filter((it) => it.type === 'image' || it.type === 'gif')
 
@@ -632,7 +637,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
 
         const zipPayload = imageItems.map((it) => ({
           url: it.url,
-          filename: safeMediaTitle(it),
+          filename: `${prefixOf.get(it) || ''}${safeMediaTitle(it)}`,
           referer: profileResult?.url,
         }))
 
@@ -711,7 +716,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
 
         const imgPayload = imageItems.map((it) => ({
           url: it.url,
-          filename: safeMediaTitle(it, 'image'),
+          filename: `${prefixOf.get(it) || ''}${safeMediaTitle(it, 'image')}`,
           referer: profileResult?.url,
         }))
 
@@ -833,6 +838,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
                 videoFormat: videoContainer !== 'auto' ? videoContainer : undefined,
                 taskId: vidTaskId,
                 platform: profileResult?.platform || item.platform,
+                filePrefix: prefixOf.get(item) || '',
               })
               if (!res?.success) throw new Error(res?.message || `Không tải được video thứ ${index + 1}`)
               videoResults[index] = res

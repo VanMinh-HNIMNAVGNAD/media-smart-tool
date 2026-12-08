@@ -100,3 +100,15 @@ export function splitByDownloader(items) {
   }
   return { direct, viaYtdlp }
 }
+
+/**
+ * Số thứ tự đặt TRƯỚC tên tệp khi tải nhiều tệp vào một thư mục ("001_", "002_"…):
+ * tên gốc của ảnh thường là mã ngẫu nhiên của trang nên trình quản lý tệp xếp lộn
+ * xộn. Có số đứng đầu (đệm số 0, ít nhất 3 chữ số) thì sắp theo tên là đúng thứ tự
+ * trên trang. `position` đếm từ 1.
+ */
+export function orderPrefix(position, total) {
+  const n = Math.max(1, Math.floor(Number(position) || 1))
+  const width = Math.max(3, String(Math.max(n, Math.floor(Number(total) || 0))).length)
+  return `${String(n).padStart(width, '0')}_`
+}
