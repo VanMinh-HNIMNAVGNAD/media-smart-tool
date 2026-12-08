@@ -201,6 +201,50 @@ class NoPostMediaError(RuntimeError):
         self.dynamic_ran = dynamic_ran
 
 
+_POST_GONE_MESSAGE = (
+    "Bài viết không tồn tại hoặc đã bị xoá — trang chuyển về trang chủ. "
+    "Hãy kiểm tra lại liên kết."
+)
+
+
+def _site_of(host: str) -> str:
+    """Hai nhãn cuối của tên miền (www.threads.com / threads.net → threads.*)."""
+    labels = [x for x in (host or "").lower().split(".") if x]
+    return labels[-2] if len(labels) >= 2 else (labels[0] if labels else "")
+
+
+def post_redirected_home(target: str, final_url: str) -> bool:
+    """Link bài viết (có đường dẫn) bị chuyển về TRANG CHỦ của cùng trang?
+
+    Threads chuyển bài đã xoá / không tồn tại về `https://www.threads.com/?error=invalid_post`.
+    Không nhận ra điều này thì bộ quét đọc cả newsfeed trang chủ và trả về ảnh của
+    các bài KHÁC như thể là ảnh của bài viết.
+    """
+    try:
+        src = urllib.parse.urlsplit(target)
+        dst = urllib.parse.urlsplit(final_url or "")
+    except ValueError:
+        return False
+    if not dst.hostname or not src.hostname:
+        return False
+    if _site_of(src.hostname) != _site_of(dst.hostname):
+        return False
+    if src.path.strip("/") == "" or dst.path.strip("/") != "":
+        return False
+    return True
+
+
+class PostGoneError(NoPostMediaError):
+    """Link bài viết chuyển về trang chủ: bài đã bị xoá / không tồn tại.
+
+    Bên gọi KHÔNG được thử tiếp các bộ quét khác trên trang đó — thứ còn lại chỉ là
+    newsfeed trang chủ, không phải bài viết.
+    """
+
+    def __init__(self, message: str = _POST_GONE_MESSAGE):
+        super().__init__(message, dynamic_ran=True)
+
+
 class LoginRequiredError(RuntimeError):
     """Trang chỉ cho xem bài viết khi đăng nhập.
 
@@ -1600,6 +1644,8 @@ class PageMediaExtractor(BaseExtractor):
         login_notice: Optional[str] = None
         try:
             final_url, status, ctype, text, direct = fetch_page(target, browser)
+            if post_redirected_home(target, final_url):
+                raise PostGoneError()
             if direct:
                 return self._direct_result(target, final_url, direct, platform)
             if text is not None:
@@ -1607,6 +1653,8 @@ class PageMediaExtractor(BaseExtractor):
                 if login_notice is None:
                     static = scan_html(text, final_url)
                     static.status = status
+        except NoPostMediaError:
+            raise
         except Exception as err:  # mạng lỗi, chặn bot... → còn trình duyệt thật
             if type(err).__name__ in ("RequestCancelled", "RequestTimedOut"):
                 raise
@@ -1633,6 +1681,8 @@ class PageMediaExtractor(BaseExtractor):
         if allow_dynamic and self._needs_dynamic(static, static_items, scope, force_dynamic):
             dyn_scan, dyn_items = self._dynamic(target, browser)
             dynamic_ran = dyn_scan is not None
+            if dyn_scan is not None and post_redirected_home(target, dyn_scan.final_url):
+                raise PostGoneError()
             if dyn_scan is not None and dyn_items:
                 items = self._merge(dyn_items, static_items)
                 scan = dyn_scan if static is None else self._prefer_meta(dyn_scan, static)
@@ -1692,6 +1742,9 @@ class PageMediaExtractor(BaseExtractor):
                 self.warn(f"Trình duyệt headless lỗi: {raw.get('error')}")
             if not raw or not raw.get("dom"):
                 return None, []
+        host = (urllib.parse.urlsplit(url).hostname or "").lower()
+        if host.endswith(("threads.com", "threads.net")):
+            raw = threads_main_post_only(raw, url)
         scan = scan_from_dom(raw)
         items, scope = select_post_media(scan)
         items = add_network_videos(items, scan, raw.get("network") or [])
@@ -1812,6 +1865,64 @@ class PageMediaExtractor(BaseExtractor):
 # ─────────────────────────────────────────────────────────────────────────────
 # DOM đã dựng (Playwright) → PageScan
 # ─────────────────────────────────────────────────────────────────────────────
+
+_THREADS_POST_PATH = re.compile(r"^/@([^/]+)/post/([^/?#]+)")
+_THREADS_PROFILE_PATH = re.compile(r"^/@([^/?#]+)/?$")
+
+
+def threads_main_post_only(raw: Dict[str, Any], target: str) -> Dict[str, Any]:
+    """Chỉ giữ media của CHÍNH bài Threads, bỏ ảnh của các trả lời bên dưới.
+
+    Trang bài Threads không có khung <article> riêng cho từng bài: bộ quét lấy cả trang
+    và trả về ảnh mà người khác đăng trong phần trả lời (bài "hãy gửi ảnh trăng của
+    bạn" của NASA ra 28 ảnh, trong khi bài chỉ có 1). Trong DOM, mỗi bài mở đầu bằng
+    ảnh đại diện trỏ tới `/@tài_khoản`; ảnh của bài trỏ tới `/@tài_khoản/post/MÃ/media`.
+    Giữ những mục nằm sau ảnh đại diện của tác giả và trước ảnh đại diện kế tiếp, bỏ
+    ảnh trỏ tới bài khác. Không thấy ảnh đại diện của tác giả (Threads đổi giao diện)
+    thì trả lại nguyên `raw`.
+    """
+    try:
+        match = _THREADS_POST_PATH.match(urllib.parse.urlsplit(target).path)
+    except ValueError:
+        return raw
+    dom = raw.get("dom") if isinstance(raw, dict) else None
+    if not match or not isinstance(dom, dict):
+        return raw
+    author, code = match.group(1).lower(), match.group(2)
+
+    def link_path(item: Dict[str, Any]) -> str:
+        try:
+            return urllib.parse.urlsplit(str(item.get("link") or "")).path
+        except ValueError:
+            return ""
+
+    kept: List[Dict[str, Any]] = []
+    started = False
+    for item in dom.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        path = link_path(item)
+        profile = _THREADS_PROFILE_PATH.match(path) if item.get("kind") == "img" else None
+        if profile:
+            if not started:
+                started = profile.group(1).lower() == author
+                continue
+            break  # ảnh đại diện của bài kế tiếp (trả lời)
+        if not started:
+            continue
+        post = _THREADS_POST_PATH.match(path)
+        if post and post.group(2) != code:
+            continue
+        kept.append(item)
+    if not started:
+        return raw
+    out = dict(raw)
+    out["dom"] = {**dom, "items": kept}
+    if not any(isinstance(i, dict) and i.get("kind") == "video" for i in kept):
+        # Video của các trả lời tự phát và lọt vào danh sách mạng
+        out["network"] = []
+    return out
+
 
 def scan_from_dom(raw: Dict[str, Any]) -> PageScan:
     """Chuyển kết quả của bộ thu thập DOM (stream_sniffer.collect_page_media) thành PageScan."""

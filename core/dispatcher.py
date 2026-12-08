@@ -16,7 +16,7 @@ from .extractors.tiktok import TikTokExtractor
 from .extractors.movie import MovieExtractor
 from .extractors.direct import DirectImageExtractor
 from .extractors.web_scraper import WebScraperExtractor
-from .extractors.page_media import LoginRequiredError, PageMediaExtractor, NoPostMediaError, describe_media
+from .extractors.page_media import LoginRequiredError, PageMediaExtractor, NoPostMediaError, PostGoneError, describe_media
 from .extractors.media_probe import MANIFEST_EXTS, SEGMENT_EXTS, is_direct_media_url, is_segment_url, path_ext
 from .extractors.stream_sniffer import get_sniffer
 from .extractors.story import StoryExtractor
@@ -512,6 +512,8 @@ class MediaDispatcher(BaseExtractor):
                         # "thành công" một album giả.
                         if self._is_login_wall_error(page_err):
                             raise
+                        if isinstance(page_err, PostGoneError):
+                            raise RuntimeError(str(page_err)) from page_err
                         self.warn(f"Không đọc được media của bài viết: {page_err}")
                     try:
                         res = self.web_scraper.extract(target_url)
@@ -730,6 +732,19 @@ class MediaDispatcher(BaseExtractor):
         is_tiktok = clean_hint == "tiktok" or "tiktok.com" in target_url
         is_soundcloud = clean_hint == "soundcloud" or "soundcloud.com" in target_url
         is_twitch = clean_hint == "twitch" or "twitch.tv" in target_url
+
+        # Quét tài khoản các nền tảng này chỉ ra video/âm thanh: trước đây chọn "Ảnh" vẫn
+        # nhận về toàn video (TikTok liệt kê mọi bài, kể cả slideshow, dưới dạng video).
+        if media_type == "image" and (is_youtube or is_tiktok or is_soundcloud or is_twitch):
+            name = "TikTok" if is_tiktok else "YouTube" if is_youtube else "SoundCloud" if is_soundcloud else "Twitch"
+            hint = (
+                " Bài ảnh (slideshow) của TikTok: dán link từng bài vào mục Tải theo link."
+                if is_tiktok else ""
+            )
+            raise RuntimeError(
+                f"Quét tài khoản {name} chỉ lấy được video/âm thanh, không có mục ảnh riêng. "
+                f"Hãy chọn \"Tất cả\" hoặc \"Video\".{hint}"
+            )
 
         # YouTube / SoundCloud / Twitch -> yt-dlp
         if is_youtube or is_soundcloud or is_twitch:
@@ -1227,10 +1242,10 @@ class MediaDispatcher(BaseExtractor):
 
             if media_type == "video":
                 return f"{base}{username}/reels/"
-            if media_type == "image":
-                # `/photos/` là extractor riêng của gallery-dl, đã loại sẵn reel
-                # nên không phải tải về rồi lọc bỏ. Carousel vẫn được bung đủ ảnh.
-                return f"{base}{username}/photos/"
+            # "Chỉ ảnh" cũng quét `/posts/` rồi lọc trong app. KHÔNG dùng `/photos/`:
+            # từ 12/2026 Instagram gửi khoá `clips_metadata` (giá trị null) trong MỌI bài,
+            # còn gallery-dl coi bài có khoá đó là reel → `/photos/` bỏ hết bài, lật
+            # trang mãi tới khi hết giờ mà không ra ảnh nào.
             return f"{base}{username}/posts/"
 
         return url

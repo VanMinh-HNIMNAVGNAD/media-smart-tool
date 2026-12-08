@@ -93,12 +93,16 @@ class GalleryDlExtractor(BaseExtractor):
     # rồi mất trắng cả lượt quét.
     _EXPAND_BUDGET_SEC = float(os.environ.get("CRWL_EXPAND_BUDGET_SEC", "120"))
     _EXPAND_POST_TIMEOUT = int(os.environ.get("CRWL_EXPAND_POST_TIMEOUT", "30"))
+    # Số bài lấy dư (tối đa) khi lọc theo loại media
+    _TYPE_FILTER_HEADROOM = int(os.environ.get("CRWL_TYPE_FILTER_HEADROOM", "50"))
 
     # Khoá nhận diện bài đăng, theo thứ tự ưu tiên (đủ dùng cho instagram,
     # twitter/X, bluesky, facebook, reddit, pinterest, threads, tumblr...).
+    # `permalink`: link riêng của từng bài (ArtStation, gallery Reddit) — thiếu nó thì
+    # một project/gallery nhiều ảnh bị tách thành nhiều "bài" một ảnh.
     _POST_KEY_FIELDS = (
         "post_url", "post_shortcode", "post_id", "sidecar_media_id",
-        "tweet_id", "uri", "shortcode", "gallery_id", "album_id",
+        "tweet_id", "uri", "shortcode", "gallery_id", "album_id", "permalink",
     )
 
     def __init__(self):
@@ -211,13 +215,18 @@ class GalleryDlExtractor(BaseExtractor):
             first_post, last_post = 1, 0  # 0 = quét toàn bộ
 
         x_timelines = self._x_media_timelines(profile_url, media_type)
+        # Lọc "chỉ ảnh"/"chỉ video" bỏ bớt bài sau khi quét: lấy dư bài để vẫn đủ số bài
+        # đúng loại người dùng yêu cầu (vd. tài khoản Instagram xen kẽ reel và ảnh).
+        fetch_last = last_post
+        if last_post > 0 and media_type in ("image", "video") and not x_timelines:
+            fetch_last = last_post + min(last_post, self._TYPE_FILTER_HEADROOM)
         if x_timelines:
             raw_entries, code, stderr, timed_out = self._crawl_x_media(
                 x_timelines, browser, last_post, timeout
             )
         else:
             raw_entries, code, stderr, timed_out = self._crawl_entries(
-                profile_url, browser, last_post, timeout
+                profile_url, browser, fetch_last, timeout
             )
 
         # gallery-dl -j báo lỗi qua entry [-1, {...}] trên STDOUT (không phải stderr),
@@ -265,6 +274,10 @@ class GalleryDlExtractor(BaseExtractor):
             # Ghép hai timeline ảnh + video lại theo thời gian: ID tweet (snowflake)
             # tăng dần theo thời điểm đăng, mới nhất lên đầu như trên trang Media.
             groups.sort(key=self._tweet_order, reverse=True)
+        if media_type in ("image", "video"):
+            groups = [g for g in groups if any(
+                self._entry_is_video(e) == (media_type == "video") for e in g["entries"]
+            )]
         if last_post > 0:
             groups = groups[first_post - 1:last_post]
         groups = self._expand_incomplete_posts(groups, browser)
@@ -614,6 +627,28 @@ class GalleryDlExtractor(BaseExtractor):
         kind = "dm" if subcategory in ("dm", "user-dms") else "post"
         return category, kind, str(service), str(user), str(post_id)
 
+    @staticmethod
+    def _category_post(meta: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+        """(ID bài, URL bài) cho extractor đặt ID bài ở chỗ riêng, hoặc None.
+
+        - Pixiv: tác phẩm nhiều trang, ID tác phẩm ở `id` (trang đánh số từ 0).
+        - Weibo: bài tới 9+ ảnh, ID bài nằm trong `status.id`.
+        """
+        if not isinstance(meta, dict):
+            return None
+        category = str(meta.get("category") or "").lower()
+        subcategory = str(meta.get("subcategory") or "").lower()
+        if category == "pixiv" and "novel" not in subcategory:
+            work_id = meta.get("id")
+            if isinstance(work_id, (str, int)) and str(work_id).strip():
+                return str(work_id), f"https://www.pixiv.net/artworks/{work_id}"
+        if category == "weibo":
+            status = meta.get("status") if isinstance(meta.get("status"), dict) else {}
+            status_id = status.get("id")
+            if isinstance(status_id, (str, int)) and str(status_id).strip():
+                return str(status_id), f"https://weibo.com/detail/{status_id}"
+        return None
+
     @classmethod
     def _post_id_of(cls, meta: Dict[str, Any]) -> Optional[str]:
         """ID bài đăng hiển thị trong UI / đặt vào tên tệp."""
@@ -623,6 +658,9 @@ class GalleryDlExtractor(BaseExtractor):
         if not value:
             parts = cls._id_post_parts(meta)
             value = parts[4] if parts else None
+        if not value:
+            special = cls._category_post(meta)
+            value = special[0] if special else None
         return str(value) if value else None
 
     @classmethod
@@ -631,6 +669,9 @@ class GalleryDlExtractor(BaseExtractor):
         parts = cls._id_post_parts(meta)
         if parts:
             return "post:" + ":".join(parts)
+        special = cls._category_post(meta)
+        if special:
+            return f"{meta.get('category')}:{special[0]}"
         if isinstance(meta, dict):
             for field in cls._POST_KEY_FIELDS:
                 value = meta.get(field)
@@ -651,6 +692,10 @@ class GalleryDlExtractor(BaseExtractor):
         category = str(meta.get("category") or "").lower()
         if shortcode and category == "instagram":
             return f"https://www.instagram.com/p/{shortcode}/"
+
+        special = cls._category_post(meta)
+        if special:
+            return special[1]
 
         parts = cls._id_post_parts(meta)
         if parts:
@@ -957,6 +1002,16 @@ class GalleryDlExtractor(BaseExtractor):
             images=images,
         )
 
+    @classmethod
+    def _entry_is_video(cls, item: Any) -> bool:
+        """Entry code-3 của gallery-dl là video? (cùng quy tắc với bộ lọc "Video"/"Ảnh")."""
+        if not (isinstance(item, list) and len(item) >= 2):
+            return False
+        meta = item[2] if len(item) > 2 and isinstance(item[2], dict) else {}
+        media_url = cls._strip_ytdl_prefix(meta.get("video_url") or item[1])
+        ext = cls._display_ext(meta.get("extension") or meta.get("ext") or cls._extract_ext(media_url) or "", media_url)
+        return ext in ("mp4", "webm", "mov", "m4v", "m3u8", "ts") or bool(meta.get("video_url"))
+
     def _parse_crawl_result(
         self,
         groups: List[Dict[str, Any]],
@@ -997,8 +1052,7 @@ class GalleryDlExtractor(BaseExtractor):
                 # tiền tố "ytdl:". Trước đây tiền tố này lọt nguyên vào kết quả quét,
                 # nên bấm tải video là yt-dlp báo "Unsupported url scheme: ytdl".
                 media_url = self._strip_ytdl_prefix(meta.get("video_url") or raw_url)
-                ext = self._display_ext(meta.get("extension") or meta.get("ext") or self._extract_ext(media_url) or "", media_url)
-                is_video = ext in ("mp4", "webm", "mov", "m4v", "m3u8", "ts") or bool(meta.get("video_url"))
+                is_video = self._entry_is_video(item)
 
                 if media_type == "video" and not is_video:
                     continue

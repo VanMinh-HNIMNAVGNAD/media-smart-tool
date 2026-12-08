@@ -258,11 +258,13 @@ def test_posts_tab_api_change_falls_back_to_reels_with_a_notice(monkeypatch):
 
 
 def test_photos_only_crawl_does_not_pretend_reels_are_photos(monkeypatch):
-    photos = "https://www.instagram.com/natgeo/photos/"
-    d, calls = _crawl_dispatcher(monkeypatch, {photos: InstagramApiChanged("Không quét được tài khoản Instagram này.")})
+    # "Chỉ ảnh" quét mục Bài viết (/posts/) rồi lọc trong app — `/photos/` của gallery-dl
+    # hỏng từ 12/2026 (coi mọi bài là reel). Lỗi API không được thay bằng Reels.
+    posts = "https://www.instagram.com/natgeo/posts/"
+    d, calls = _crawl_dispatcher(monkeypatch, {posts: InstagramApiChanged("Không quét được tài khoản Instagram này.")})
     with pytest.raises(InstagramApiChanged):
         d.crawl_profile("https://www.instagram.com/natgeo/", limit=3, media_type="image", browser="edge")
-    assert calls == [photos]
+    assert calls == [posts]
 
 
 def test_story_user_id_is_read_from_the_profile_page_first(monkeypatch):
