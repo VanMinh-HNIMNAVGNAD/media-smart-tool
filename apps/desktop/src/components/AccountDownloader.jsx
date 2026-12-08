@@ -25,7 +25,8 @@ import { DownloadTaskList } from './DownloadProgressCard'
 import { useDownloadTasks, parseSpeed, formatSpeed } from '../hooks/useDownloadTasks'
 import { useStableCallback } from '../hooks/useStableCallback'
 import { describeError, errorText, previewCountOf, previewNote } from '../utils/messages'
-import { concurrentFragmentsFor, orderPrefix } from '../utils/media'
+import { concurrentFragmentsFor, numberInOrder } from '../utils/media'
+import StartNumberOption from './StartNumberOption'
 import { containerNote, optionLimits } from '../utils/downloadOptions'
 import { errorToast, openFolderAction, savedToast } from '../utils/toasts'
 
@@ -217,11 +218,13 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
     embedMetadata = true,
     embedThumbnail = false,
     useAria2c = false,
+    startNumber = 1,
     onVideoContainerChange,
     onAccelerateChange,
     onEmbedMetadataChange,
     onEmbedThumbnailChange,
     onUseAria2cChange,
+    onStartNumberChange,
   } = dlOptions
 
   // Số mảnh HLS/DASH tải song song (xem concurrentFragmentsFor)
@@ -597,7 +600,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
     // Số thứ tự "001_" đầu tên tệp theo đúng thứ tự trong danh sách của tài khoản
     // (đánh số trước khi tách ảnh / video) để thư mục sắp theo tên là đúng thứ tự.
     const prefixOf = new Map(
-      itemsToDownload.map((it, i) => [it, itemsToDownload.length > 1 ? orderPrefix(i + 1, itemsToDownload.length) : ''])
+      numberInOrder(itemsToDownload, startNumber).map((numbered, i) => [itemsToDownload[i], numbered.filePrefix])
     )
     const videoItems = itemsToDownload.filter((it) => it.type === 'video')
     const imageItems = itemsToDownload.filter((it) => it.type === 'image' || it.type === 'gif')
@@ -1072,6 +1075,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
             />
             <span>Tăng tốc đa luồng {accelerate ? `(2 video song song, ${concurrentFragments} luồng/video)` : `(1 video, ${concurrentFragments} luồng)`}</span>
           </label>
+          <StartNumberOption value={startNumber} onChange={onStartNumberChange} />
           {mediaTypeFilter !== 'image' && (
             <>
               <label className="checkbox-opt-label" title="Ghi tiêu đề, tác giả, ngày đăng và chương vào tệp video (tệp âm thanh luôn được ghi)">

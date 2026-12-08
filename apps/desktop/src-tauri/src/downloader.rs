@@ -423,6 +423,16 @@ impl DownloaderService {
         Ok(canonical)
     }
 
+    /// Thư mục ĐÃ TỒN TẠI và nằm trong vùng được phép (thư mục tải đã cấu hình hoặc thư mục
+    /// người dùng vừa chọn qua hộp thoại) — cho các lệnh thao tác trên tệp có sẵn, không
+    /// được tự tạo thư mục như `canonical_download_dir`.
+    pub fn existing_approved_dir(raw_dir: &str) -> Result<PathBuf, String> {
+        if !Path::new(raw_dir).is_dir() {
+            return Err("Thư mục không tồn tại".to_string());
+        }
+        Self::canonical_download_dir(Some(raw_dir))
+    }
+
     /// Ghi nhận một thư mục người dùng vừa chọn qua hộp thoại gốc là nơi được phép tải về.
     fn approve_dir(path: &Path) -> Result<PathBuf, String> {
         let canonical = std::fs::canonicalize(path)

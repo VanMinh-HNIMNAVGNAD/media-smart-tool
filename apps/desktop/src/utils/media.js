@@ -112,3 +112,21 @@ export function orderPrefix(position, total) {
   const width = Math.max(3, String(Math.max(n, Math.floor(Number(total) || 0))).length)
   return `${String(n).padStart(width, '0')}_`
 }
+
+/** Số bắt đầu đánh số do người dùng nhập: số nguyên >= 1 (trống / sai → 1), tối đa 999999. */
+export function parseStartNumber(value) {
+  const n = Math.floor(Number(value))
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, 999999) : 1
+}
+
+/**
+ * Gắn `filePrefix` ("001_", "002_"…) theo đúng thứ tự trong `items`, đếm từ `start`
+ * (trang ra thêm ảnh thì lượt tải sau đánh số nối tiếp: start = 4 → "004_", "005_"…).
+ * Một tệp duy nhất và start = 1 thì không đánh số.
+ */
+export function numberInOrder(items, start = 1) {
+  const first = parseStartNumber(start)
+  const last = first + items.length - 1
+  const numbered = items.length > 1 || first > 1
+  return items.map((item, i) => ({ ...item, filePrefix: numbered ? orderPrefix(first + i, last) : '' }))
+}

@@ -4076,3 +4076,105 @@ button, .tab-btn, .pane-toggle-btn, .system-brand-group, .system-drag-handle, .p
   justify-content: center;
   padding: 10px 0 4px;
 }
+
+/* "Đánh số từ" và cửa sổ "Đánh số lại" */
+.start-number-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.start-number-input {
+  width: 72px;
+  padding: 3px 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+}
+
+.renumber-modal-card {
+  width: 520px;
+}
+
+.renumber-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow-y: auto;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.renumber-note {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.renumber-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.renumber-dir {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.renumber-amount {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.renumber-quick,
+.renumber-apply {
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.renumber-apply {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #fff;
+}
+
+.renumber-apply:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.renumber-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.renumber-error {
+  margin: 0;
+  color: var(--danger, #e5484d);
+}
+
+.renumber-preview {
+  padding: 8px 12px;
+  background: var(--bg-well);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.renumber-preview ul {
+  margin: 6px 0;
+  padding-left: 18px;
+}

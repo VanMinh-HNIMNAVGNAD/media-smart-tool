@@ -3,6 +3,7 @@ mod commands;
 mod cookies;
 mod db;
 mod downloader;
+mod renumber;
 mod settings;
 mod sidecar;
 mod system;
@@ -107,6 +108,7 @@ pub fn run() {
             // ── Direct & Album Downloads ──────────────────────────────────
             commands::download_direct_file,
             commands::download_album_batch,
+            commands::renumber_files,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

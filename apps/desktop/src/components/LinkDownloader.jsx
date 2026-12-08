@@ -28,6 +28,7 @@ import {
   getAlwaysAskDownloadDir,
 } from '../services/api'
 import { DownloadTaskList } from './DownloadProgressCard'
+import StartNumberOption from './StartNumberOption'
 import LinkListEditor from './LinkListEditor'
 import { useDownloadTasks } from '../hooks/useDownloadTasks'
 import { useStableCallback } from '../hooks/useStableCallback'
@@ -50,7 +51,7 @@ import {
   mediaNote,
   needsYtdlpDownload,
   noDownloadableContentReason,
-  orderPrefix,
+  numberInOrder,
   splitByDownloader,
 } from '../utils/media'
 import { checkTrimRange, containerNote, embedSubtitleLangs, optionLimits } from '../utils/downloadOptions'
@@ -90,7 +91,7 @@ function sanitizeFilenamePart(str, fallback = 'image') {
  * - Nếu media ID không tồn tại: dùng cơ chế collision-safe (ví dụ: image_001.jpg)
  * - Đảm bảo mỗi selected media trong một batch phải có filename unique (không trùng lặp)
  * - Filename hợp lệ trên Linux, loại bỏ ký tự nguy hiểm, chống path traversal, extension đúng
- * - `img.filePrefix` (số thứ tự "001_" — xem `numberInPageOrder`) đứng đầu tên để thư
+ * - `img.filePrefix` (số thứ tự "001_" — xem `numberInOrder`) đứng đầu tên để thư
  *   mục tải về sắp theo tên là đúng thứ tự trên trang
  */
 function generateBatchMediaFilenames(items, defaultReferer = null) {
@@ -144,16 +145,6 @@ function generateBatchMediaFilenames(items, defaultReferer = null) {
       referer: img.referer || defaultReferer || null,
     }
   })
-}
-
-/**
- * Gắn số thứ tự theo đúng thứ tự trên trang (`filePrefix`: "001_", "002_"…) cho các
- * mục sắp tải vào cùng một thư mục — đánh số TRƯỚC khi tách ảnh (curl) và video
- * (yt-dlp) để hai nhóm vẫn xen kẽ đúng như trên trang. Tải một tệp thì không đánh số.
- */
-function numberInPageOrder(items) {
-  const total = items.length
-  return items.map((item, i) => ({ ...item, filePrefix: total > 1 ? orderPrefix(i + 1, total) : '' }))
 }
 
 // Các dòng/ô dưới đây được `memo`: trước đây mỗi sự kiện tiến trình tải vẽ lại toàn
@@ -382,11 +373,13 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
     embedMetadata = true,
     embedThumbnail = false,
     useAria2c = false,
+    startNumber = 1,
     onVideoContainerChange,
     onAccelerateChange,
     onEmbedMetadataChange,
     onEmbedThumbnailChange,
     onUseAria2cChange,
+    onStartNumberChange,
   } = dlOptions
 
   const [mode, setMode] = useState('single') // 'single' | 'batch'
@@ -1360,7 +1353,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
 
     // Trang chứa bài viết: máy chủ ảnh hay chặn tải khi thiếu Referer đúng trang
     const pageReferer = media?.referer || media?.originalUrl
-    const numbered = numberInPageOrder(itemsToDownload)
+    const numbered = numberInOrder(itemsToDownload, startNumber)
     const { direct, viaYtdlp } = splitByDownloader(numbered)
     let unlisten = null
     try {
@@ -1607,7 +1600,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
       // Mỗi video của bài đăng là một mục tải riêng (bài có 3 video tải đủ 3). Video đi
       // qua yt-dlp với URL gốc vì stream URL của YouTube là URL ký tạm thời và thường là
       // HLS playlist.
-      const ordered = numberInPageOrder(
+      const ordered = numberInOrder(
         itemsToDownload.flatMap((media) => {
           const files = media.images || []
           const videos = files.filter((image) => image.type === 'video')
@@ -1635,7 +1628,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
             }
             return []
           })
-        })
+        }),
+        startNumber
       )
       const imageItems = ordered.filter((entry) => entry.kind === 'file')
       const videoItems = ordered.filter((entry) => entry.kind === 'video')
@@ -2062,6 +2056,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                   />
                   <span>Tải bằng aria2c</span>
                 </label>
+                <StartNumberOption value={startNumber} onChange={onStartNumberChange} />
                 {containerNote(videoContainer) && (
                   <p className="tools-setting-hint options-note">{containerNote(videoContainer)}</p>
                 )}
@@ -2318,6 +2313,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                   />
                   <span>Tải bằng aria2c</span>
                 </label>
+
+                <StartNumberOption value={startNumber} onChange={onStartNumberChange} />
 
                 <div className="format-container-picker">
                   <span className="picker-label">Định dạng file:</span>

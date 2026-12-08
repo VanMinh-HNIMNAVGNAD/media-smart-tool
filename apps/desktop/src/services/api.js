@@ -330,6 +330,18 @@ export async function askForDownloadDirectory() {
   }
 }
 
+/**
+ * Cộng `delta` vào số thứ tự đầu tên ("001_…") của mọi tệp trong thư mục `dir` (thư mục
+ * vừa chọn qua `askForDownloadDirectory`). `dryRun = true` chỉ xem trước, không đổi tên.
+ */
+export async function renumberFiles(dir, delta, dryRun = true) {
+  try {
+    return await invoke('renumber_files', { dir, delta, dryRun })
+  } catch (err) {
+    throw new Error(typeof err === 'string' ? err : err.message || 'Không đổi được số thứ tự', { cause: err })
+  }
+}
+
 export async function getDefaultDownloadDirectory() {
   try {
     return await invoke('get_default_download_directory')

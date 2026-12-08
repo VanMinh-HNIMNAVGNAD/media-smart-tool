@@ -570,6 +570,21 @@ pub async fn download_album_batch(
     ).await
 }
 
+/// Cộng `delta` vào số thứ tự đầu tên ("001_…") của mọi tệp trong thư mục — dùng khi trang
+/// nguồn ra thêm ảnh và lượt tải mới cần nối tiếp số của lượt cũ. `dry_run`: chỉ xem trước.
+#[tauri::command]
+pub async fn renumber_files(
+    dir: String,
+    delta: i64,
+    dry_run: Option<bool>,
+) -> Result<crate::renumber::RenumberReport, String> {
+    let dir = DownloaderService::existing_approved_dir(&dir)?;
+    let dry_run = dry_run.unwrap_or(true);
+    tokio::task::spawn_blocking(move || crate::renumber::renumber_dir(&dir, delta, dry_run))
+        .await
+        .map_err(|e| format!("Lỗi nội bộ khi đổi số thứ tự: {e}"))?
+}
+
 /// Hủy một tác vụ tải xuống đang chạy (yt-dlp, curl, nén zip) và dọn dẹp sạch sẽ toàn bộ tệp tạm.
 #[tauri::command]
 pub async fn cancel_download(task_id: String) -> Result<bool, String> {

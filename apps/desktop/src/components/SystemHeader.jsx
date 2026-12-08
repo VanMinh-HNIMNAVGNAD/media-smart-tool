@@ -14,7 +14,7 @@ import { describeError } from '../utils/messages'
 import { applyTheme, getStoredTheme, nextTheme } from '../utils/theme'
 const mediaLogo = '/favicon.svg'
 
-export default function SystemHeader({ onOpenHistory, onOpenCookies, onOpenTools, cookieRefreshKey, settingsVersion }) {
+export default function SystemHeader({ onOpenHistory, onOpenCookies, onOpenTools, onOpenRenumber, cookieRefreshKey, settingsVersion }) {
   const [browsersData, setBrowsersData] = useState(null)
   const [selectedBrowser, setSelectedBrowser] = useState(getActiveBrowser() || '')
   const [downloadDir, setDownloadDir] = useState('')
@@ -297,6 +297,17 @@ export default function SystemHeader({ onOpenHistory, onOpenCookies, onOpenTools
               <span style={{ userSelect: 'none' }}>Hỏi trước khi tải</span>
             </label>
           </div>
+
+          {/* Đổi nhanh số thứ tự đầu tên tệp trong một thư mục */}
+          <button
+            type="button"
+            className="btn-history-trigger"
+            onClick={onOpenRenumber}
+            title="Đánh số lại: cộng thêm số vào 001_, 002_… của các tệp đã tải (khi trang ra thêm ảnh)"
+          >
+            <span aria-hidden="true">🔢</span>
+            <span>Đánh số lại</span>
+          </button>
 
           {/* History Button Trigger */}
           <button

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hasDownloadableContent, needsYtdlpDownload, noDownloadableContentReason, orderPrefix, splitByDownloader } from './media.js'
+import { hasDownloadableContent, needsYtdlpDownload, noDownloadableContentReason, numberInOrder, orderPrefix, parseStartNumber, splitByDownloader } from './media.js'
 
 test('kết quả có luồng hoặc tệp là tải được', () => {
   assert.equal(hasDownloadableContent({ streams: [{ formatId: 'best' }] }), true)
@@ -89,4 +89,25 @@ test('số thứ tự đầu tên tệp xếp đúng thứ tự khi sắp theo t
   assert.equal(orderPrefix(7, 1500), '0007_')
   const names = [10, 2, 1, 100, 9].map((i) => `${orderPrefix(i, 100)}x.jpg`)
   assert.deepEqual([...names].sort(), ['001_x.jpg', '002_x.jpg', '009_x.jpg', '010_x.jpg', '100_x.jpg'])
+})
+
+test('đánh số nối tiếp từ số bắt đầu người dùng nhập', () => {
+  const items = [{ url: 'a' }, { url: 'b' }, { url: 'c' }]
+  assert.deepEqual(numberInOrder(items).map((i) => i.filePrefix), ['001_', '002_', '003_'])
+  assert.deepEqual(numberInOrder(items, 4).map((i) => i.filePrefix), ['004_', '005_', '006_'])
+  // Số dài ra giữa chừng thì mọi tệp cùng độ rộng để sắp theo tên vẫn đúng
+  assert.deepEqual(numberInOrder(items, 998).map((i) => i.filePrefix), ['0998_', '0999_', '1000_'])
+  // Một tệp: chỉ đánh số khi bắt đầu từ số khác 1
+  assert.deepEqual(numberInOrder([{ url: 'a' }]).map((i) => i.filePrefix), [''])
+  assert.deepEqual(numberInOrder([{ url: 'a' }], 7).map((i) => i.filePrefix), ['007_'])
+  assert.equal(items[0].filePrefix, undefined, 'không sửa mục gốc')
+})
+
+test('số bắt đầu sai hoặc trống quay về 1', () => {
+  assert.equal(parseStartNumber(''), 1)
+  assert.equal(parseStartNumber('abc'), 1)
+  assert.equal(parseStartNumber(0), 1)
+  assert.equal(parseStartNumber(-5), 1)
+  assert.equal(parseStartNumber('12.9'), 12)
+  assert.equal(parseStartNumber(1e12), 999999)
 })

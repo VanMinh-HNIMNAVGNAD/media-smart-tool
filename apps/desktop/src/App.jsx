@@ -5,11 +5,13 @@ import AccountDownloader from './components/AccountDownloader'
 import DownloadHistoryModal from './components/DownloadHistoryModal'
 import CookieManager from './components/CookieManager'
 import ToolsManagerModal from './components/ToolsManagerModal'
+import RenumberModal from './components/RenumberModal'
 import ToastStack from './components/ToastStack'
 import ErrorBoundary from './components/ErrorBoundary'
 import { normalizeToast } from './utils/toasts'
 import { pendingToolUpdates, toolUpdateKey, toolUpdateToast } from './utils/toolUpdates'
 import { checkToolUpdates } from './services/api'
+import { parseStartNumber } from './utils/media'
 import './App.css'
 
 // Hiện tối đa chừng này thông báo cùng lúc; cái cũ nhất bị đẩy ra trước
@@ -36,6 +38,7 @@ function App() {
   const [isHistoryOpen, setIsHistoryOpen] = useState(false)
   const [isCookieManagerOpen, setIsCookieManagerOpen] = useState(false)
   const [isToolsOpen, setIsToolsOpen] = useState(false)
+  const [isRenumberOpen, setIsRenumberOpen] = useState(false)
   const [toasts, setToasts] = useState([])
   const toastSeq = useRef(0)
   const [cookieRefreshKey, setCookieRefreshKey] = useState(0)
@@ -48,12 +51,15 @@ function App() {
   const [embedMetadata, setEmbedMetadata] = useState(() => getLS('dl_embed_metadata', true))
   const [embedThumbnail, setEmbedThumbnail] = useState(() => getLS('dl_embed_thumbnail', false))
   const [useAria2c, setUseAria2c] = useState(() => getLS('dl_use_aria2c', false))
+  // Số bắt đầu của tiền tố thứ tự "001_" — nối tiếp khi trang ra thêm ảnh
+  const [startNumber, setStartNumber] = useState(() => parseStartNumber(getLS('dl_start_number', 1)))
 
   const handleSetVideoContainer = useCallback((v) => { setVideoContainer(v); setLS('dl_video_container', v) }, [])
   const handleSetAccelerate = useCallback((v) => { setAccelerate(v); setLS('dl_accelerate', v) }, [])
   const handleSetEmbedMetadata = useCallback((v) => { setEmbedMetadata(v); setLS('dl_embed_metadata', v) }, [])
   const handleSetEmbedThumbnail = useCallback((v) => { setEmbedThumbnail(v); setLS('dl_embed_thumbnail', v) }, [])
   const handleSetUseAria2c = useCallback((v) => { setUseAria2c(v); setLS('dl_use_aria2c', v) }, [])
+  const handleSetStartNumber = useCallback((v) => { const n = parseStartNumber(v); setStartNumber(n); setLS('dl_start_number', n) }, [])
 
   // Giữ nguyên object khi không có tuỳ chọn nào đổi: hai khung tải đã `memo`, nên mỗi
   // thông báo (toast) bật/tắt không còn kéo theo việc vẽ lại toàn bộ lưới kết quả.
@@ -64,11 +70,13 @@ function App() {
       embedMetadata,
       embedThumbnail,
       useAria2c,
+      startNumber,
       onVideoContainerChange: handleSetVideoContainer,
       onAccelerateChange: handleSetAccelerate,
       onEmbedMetadataChange: handleSetEmbedMetadata,
       onEmbedThumbnailChange: handleSetEmbedThumbnail,
       onUseAria2cChange: handleSetUseAria2c,
+      onStartNumberChange: handleSetStartNumber,
     }),
     [
       videoContainer,
@@ -76,11 +84,13 @@ function App() {
       embedMetadata,
       embedThumbnail,
       useAria2c,
+      startNumber,
       handleSetVideoContainer,
       handleSetAccelerate,
       handleSetEmbedMetadata,
       handleSetEmbedThumbnail,
       handleSetUseAria2c,
+      handleSetStartNumber,
     ]
   )
   // ──────────────────────────────────────────────────────────────────────────
@@ -137,6 +147,7 @@ function App() {
         onOpenHistory={() => setIsHistoryOpen(true)}
         onOpenCookies={() => setIsCookieManagerOpen(true)}
         onOpenTools={() => setIsToolsOpen(true)}
+        onOpenRenumber={() => setIsRenumberOpen(true)}
         cookieRefreshKey={cookieRefreshKey}
         settingsVersion={settingsVersion}
       />
@@ -175,6 +186,10 @@ function App() {
         onClose={() => setIsCookieManagerOpen(false)}
         onCookieUpdated={handleCookieUpdated}
       />
+      {/* Dựng mới mỗi lần mở để không còn bản xem trước của lượt trước */}
+      {isRenumberOpen && (
+        <RenumberModal isOpen onClose={() => setIsRenumberOpen(false)} onShowToast={showToast} />
+      )}
       <ToolsManagerModal
         isOpen={isToolsOpen}
         onClose={() => setIsToolsOpen(false)}
