@@ -100,6 +100,7 @@ test('đánh số nối tiếp từ số bắt đầu người dùng nhập', ()
   // Một tệp: chỉ đánh số khi bắt đầu từ số khác 1
   assert.deepEqual(numberInOrder([{ url: 'a' }]).map((i) => i.filePrefix), [''])
   assert.deepEqual(numberInOrder([{ url: 'a' }], 7).map((i) => i.filePrefix), ['007_'])
+  assert.deepEqual(numberInOrder(items, 4, false).map((i) => i.filePrefix), ['', '', ''])
   assert.equal(items[0].filePrefix, undefined, 'không sửa mục gốc')
 })
 

@@ -94,7 +94,7 @@ function sanitizeFilenamePart(str, fallback = 'image') {
  * - `img.filePrefix` (số thứ tự "001_" — xem `numberInOrder`) đứng đầu tên để thư
  *   mục tải về sắp theo tên là đúng thứ tự trên trang
  */
-function generateBatchMediaFilenames(items, defaultReferer = null) {
+function generateBatchMediaFilenames(items, defaultReferer, numberFiles) {
   const usedNames = new Set()
   return items.map((img, idx) => {
     // 1. Xác định extension chuẩn
@@ -123,10 +123,12 @@ function generateBatchMediaFilenames(items, defaultReferer = null) {
       } else {
         baseName = `${cleanTitle}_${cleanId}`
       }
-    } else {
+    } else if (numberFiles) {
       // Cơ chế collision-safe khi không có media ID
       const indexStr = String(idx + 1).padStart(3, '0')
       baseName = `${cleanTitle}_${indexStr}`
+    } else {
+      baseName = cleanTitle
     }
 
     // 4. Đảm bảo 100% unique trong batch
@@ -373,12 +375,14 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
     embedMetadata = true,
     embedThumbnail = false,
     useAria2c = false,
+    numberFiles = true,
     startNumber = 1,
     onVideoContainerChange,
     onAccelerateChange,
     onEmbedMetadataChange,
     onEmbedThumbnailChange,
     onUseAria2cChange,
+    onNumberFilesChange,
     onStartNumberChange,
   } = dlOptions
 
@@ -1099,7 +1103,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
           platform: singleMedia?.platform,
         })
       } else {
-        const generated = generateBatchMediaFilenames([img], pageReferer)
+        const generated = generateBatchMediaFilenames([img], pageReferer, numberFiles)
         const filename = generated[0]?.filename || `${sanitizeFilenamePart(img.title || 'photo')}.${img.ext || 'jpg'}`
         res = await downloadDirectFile({
           url: img.url,
@@ -1353,7 +1357,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
 
     // Trang chứa bài viết: máy chủ ảnh hay chặn tải khi thiếu Referer đúng trang
     const pageReferer = media?.referer || media?.originalUrl
-    const numbered = numberInOrder(itemsToDownload, startNumber)
+    const numbered = numberInOrder(itemsToDownload, startNumber, numberFiles)
     const { direct, viaYtdlp } = splitByDownloader(numbered)
     let unlisten = null
     try {
@@ -1366,7 +1370,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
           targetDir,
           fileItems: generateBatchMediaFilenames(
             direct.map((img) => ({ ...img, referer: pageReferer })),
-            pageReferer
+            pageReferer,
+            numberFiles
           ),
           ytdlpItems: viaYtdlp.map((img, i) => ({
             url: img.url,
@@ -1420,7 +1425,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
           ...img,
           referer: pageReferer,
         })),
-        pageReferer
+        pageReferer,
+        numberFiles
       )
       const res = await downloadAlbumBatch({
         items: itemsPayload,
@@ -1629,7 +1635,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
             return []
           })
         }),
-        startNumber
+        startNumber,
+        numberFiles
       )
       const imageItems = ordered.filter((entry) => entry.kind === 'file')
       const videoItems = ordered.filter((entry) => entry.kind === 'video')
@@ -1638,7 +1645,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
         taskId,
         albumName,
         targetDir,
-        fileItems: generateBatchMediaFilenames(imageItems, null),
+        fileItems: generateBatchMediaFilenames(imageItems, null, numberFiles),
         ytdlpItems: videoItems,
         asZip: true,
         platform: itemsToDownload[0]?.platform,
@@ -2056,7 +2063,12 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                   />
                   <span>Tải bằng aria2c</span>
                 </label>
-                <StartNumberOption value={startNumber} onChange={onStartNumberChange} />
+                <StartNumberOption
+                  enabled={numberFiles}
+                  onEnabledChange={onNumberFilesChange}
+                  value={startNumber}
+                  onChange={onStartNumberChange}
+                />
                 {containerNote(videoContainer) && (
                   <p className="tools-setting-hint options-note">{containerNote(videoContainer)}</p>
                 )}
@@ -2314,7 +2326,12 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                   <span>Tải bằng aria2c</span>
                 </label>
 
-                <StartNumberOption value={startNumber} onChange={onStartNumberChange} />
+                <StartNumberOption
+                  enabled={numberFiles}
+                  onEnabledChange={onNumberFilesChange}
+                  value={startNumber}
+                  onChange={onStartNumberChange}
+                />
 
                 <div className="format-container-picker">
                   <span className="picker-label">Định dạng file:</span>

@@ -124,9 +124,9 @@ export function parseStartNumber(value) {
  * (trang ra thêm ảnh thì lượt tải sau đánh số nối tiếp: start = 4 → "004_", "005_"…).
  * Một tệp duy nhất và start = 1 thì không đánh số.
  */
-export function numberInOrder(items, start = 1) {
+export function numberInOrder(items, start = 1, enabled = true) {
   const first = parseStartNumber(start)
   const last = first + items.length - 1
-  const numbered = items.length > 1 || first > 1
+  const numbered = enabled && (items.length > 1 || first > 1)
   return items.map((item, i) => ({ ...item, filePrefix: numbered ? orderPrefix(first + i, last) : '' }))
 }

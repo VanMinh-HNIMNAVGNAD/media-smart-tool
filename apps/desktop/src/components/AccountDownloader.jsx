@@ -218,12 +218,14 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
     embedMetadata = true,
     embedThumbnail = false,
     useAria2c = false,
+    numberFiles = true,
     startNumber = 1,
     onVideoContainerChange,
     onAccelerateChange,
     onEmbedMetadataChange,
     onEmbedThumbnailChange,
     onUseAria2cChange,
+    onNumberFilesChange,
     onStartNumberChange,
   } = dlOptions
 
@@ -600,7 +602,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
     // Số thứ tự "001_" đầu tên tệp theo đúng thứ tự trong danh sách của tài khoản
     // (đánh số trước khi tách ảnh / video) để thư mục sắp theo tên là đúng thứ tự.
     const prefixOf = new Map(
-      numberInOrder(itemsToDownload, startNumber).map((numbered, i) => [itemsToDownload[i], numbered.filePrefix])
+      numberInOrder(itemsToDownload, startNumber, numberFiles).map((numbered, i) => [itemsToDownload[i], numbered.filePrefix])
     )
     const videoItems = itemsToDownload.filter((it) => it.type === 'video')
     const imageItems = itemsToDownload.filter((it) => it.type === 'image' || it.type === 'gif')
@@ -1075,7 +1077,12 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
             />
             <span>Tăng tốc đa luồng {accelerate ? `(2 video song song, ${concurrentFragments} luồng/video)` : `(1 video, ${concurrentFragments} luồng)`}</span>
           </label>
-          <StartNumberOption value={startNumber} onChange={onStartNumberChange} />
+          <StartNumberOption
+            enabled={numberFiles}
+            onEnabledChange={onNumberFilesChange}
+            value={startNumber}
+            onChange={onStartNumberChange}
+          />
           {mediaTypeFilter !== 'image' && (
             <>
               <label className="checkbox-opt-label" title="Ghi tiêu đề, tác giả, ngày đăng và chương vào tệp video (tệp âm thanh luôn được ghi)">

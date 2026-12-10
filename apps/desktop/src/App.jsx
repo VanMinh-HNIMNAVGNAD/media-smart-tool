@@ -51,6 +51,7 @@ function App() {
   const [embedMetadata, setEmbedMetadata] = useState(() => getLS('dl_embed_metadata', true))
   const [embedThumbnail, setEmbedThumbnail] = useState(() => getLS('dl_embed_thumbnail', false))
   const [useAria2c, setUseAria2c] = useState(() => getLS('dl_use_aria2c', false))
+  const [numberFiles, setNumberFiles] = useState(() => getLS('dl_number_files', true))
   // Số bắt đầu của tiền tố thứ tự "001_" — nối tiếp khi trang ra thêm ảnh
   const [startNumber, setStartNumber] = useState(() => parseStartNumber(getLS('dl_start_number', 1)))
 
@@ -59,6 +60,10 @@ function App() {
   const handleSetEmbedMetadata = useCallback((v) => { setEmbedMetadata(v); setLS('dl_embed_metadata', v) }, [])
   const handleSetEmbedThumbnail = useCallback((v) => { setEmbedThumbnail(v); setLS('dl_embed_thumbnail', v) }, [])
   const handleSetUseAria2c = useCallback((v) => { setUseAria2c(v); setLS('dl_use_aria2c', v) }, [])
+  const handleSetNumberFiles = useCallback((enabled) => {
+    setNumberFiles(enabled)
+    setLS('dl_number_files', enabled)
+  }, [])
   const handleSetStartNumber = useCallback((v) => { const n = parseStartNumber(v); setStartNumber(n); setLS('dl_start_number', n) }, [])
 
   // Giữ nguyên object khi không có tuỳ chọn nào đổi: hai khung tải đã `memo`, nên mỗi
@@ -70,12 +75,14 @@ function App() {
       embedMetadata,
       embedThumbnail,
       useAria2c,
+      numberFiles,
       startNumber,
       onVideoContainerChange: handleSetVideoContainer,
       onAccelerateChange: handleSetAccelerate,
       onEmbedMetadataChange: handleSetEmbedMetadata,
       onEmbedThumbnailChange: handleSetEmbedThumbnail,
       onUseAria2cChange: handleSetUseAria2c,
+      onNumberFilesChange: handleSetNumberFiles,
       onStartNumberChange: handleSetStartNumber,
     }),
     [
@@ -84,12 +91,14 @@ function App() {
       embedMetadata,
       embedThumbnail,
       useAria2c,
+      numberFiles,
       startNumber,
       handleSetVideoContainer,
       handleSetAccelerate,
       handleSetEmbedMetadata,
       handleSetEmbedThumbnail,
       handleSetUseAria2c,
+      handleSetNumberFiles,
       handleSetStartNumber,
     ]
   )
