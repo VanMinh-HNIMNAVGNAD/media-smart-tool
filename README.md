@@ -119,6 +119,11 @@ flowchart TD
   - Video nhúng / luồng HLS trong album được tải qua yt-dlp, ảnh và tệp video thường tải thẳng — **cùng một thư mục** (hoặc một tệp ZIP).
   - Mỗi trang lấy tối đa 500 tệp (`CRWL_PAGE_MAX_ITEMS`); lưới album vẽ dần 120 ô một lần để giao diện không đứng với bài nhiều ảnh.
 - [x] **Account / Profile Crawler:** Cào toàn bộ video hoặc bài viết từ trang cá nhân (@username), tải danh sách hoặc nén gói ZIP tiện lợi.
+- [x] **Đánh số ảnh và video khi tải về**
+  - Trong **Nhiều link**, tích cả dòng để chọn toàn bộ bài hoặc bấm **Chọn tệp** để chọn riêng từng ảnh, video. Số `#` trên mỗi ô cho biết thứ tự chọn. Bỏ chọn rồi chọn lại sẽ đưa tệp xuống cuối. **Chọn tất cả** nối các tệp còn thiếu theo thứ tự hiển thị.
+  - Bấm **Tải thư mục** hoặc **Tải ZIP** ở đầu danh sách để gom các link vào cùng một lượt. Chọn **Theo thứ tự bạn chọn** để đánh số liên tục cho cả ảnh và video. Ví dụ, chọn 10 ảnh mỗi link theo thứ tự 1 → 3 → 2 sẽ cho link 1 các số `001–010`, link 3 `011–020` và link 2 `021–030`.
+  - Hộp thoại trước khi tải cũng cho phép chọn **Theo thứ tự gốc trong danh sách** hoặc **Không đánh số**. Muốn nối tiếp 30 tệp cũ, nhập `31` ở **Bắt đầu từ**. Các lựa chọn này chỉ áp dụng cho lượt hiện tại. Để đổi mặc định, mở **Tùy chọn**.
+  - Tải một link, quét tài khoản và tải riêng từng ảnh hoặc video đều có bước xác nhận đánh số. Khi bỏ đánh số, tên tệp vẫn có thể chứa mã gốc hoặc hậu tố để tránh trùng tên.
 - [x] **Cookie Manager Thông Minh:** Tự động đọc cookie sạch từ các trình duyệt đã cài đặt (Chrome, Brave, Firefox, Edge, Chromium) hoặc nhập file `cookies.txt` để tải nội dung riêng tư / giới hạn độ tuổi.
 - [x] **Quản Lý Bộ Công Cụ (Tools Manager):** Kiểm tra phiên bản và **cập nhật `yt-dlp` chỉ bằng 1 cú click** ngay trong giao diện ứng dụng.
 - [x] **Quản Lý Tiến Trình Thời Gian Thực:** Mỗi lượt tải có thẻ riêng hiển thị phần trăm, tốc độ, thời gian đã chạy và thời gian còn lại; hủy tải (xoá sạch tệp dở dang) và mở thư mục lưu file ngay trên thẻ.

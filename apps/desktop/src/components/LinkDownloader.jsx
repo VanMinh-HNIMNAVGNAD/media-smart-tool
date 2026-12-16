@@ -30,6 +30,7 @@ import {
 import { DownloadTaskList } from './DownloadProgressCard'
 import StartNumberOption from './StartNumberOption'
 import LinkListEditor from './LinkListEditor'
+import { useMediaSelection } from '../hooks/useMediaSelection'
 import { useDownloadTasks } from '../hooks/useDownloadTasks'
 import { useStableCallback } from '../hooks/useStableCallback'
 import {
@@ -45,13 +46,13 @@ import {
 } from '../utils/links'
 import { describeError, errorText, previewCountOf, previewNote, shortenMiddle } from '../utils/messages'
 import {
+  batchFilesFor,
   concurrentFragmentsFor,
   downloadRefererFor,
   hasDownloadableContent,
   mediaNote,
   needsYtdlpDownload,
   noDownloadableContentReason,
-  numberInOrder,
   splitByDownloader,
 } from '../utils/media'
 import { checkTrimRange, containerNote, embedSubtitleLangs, optionLimits } from '../utils/downloadOptions'
@@ -88,22 +89,21 @@ function sanitizeFilenamePart(str, fallback = 'image') {
 /**
  * Sinh danh sách item tải batch với filename unique cho mỗi media:
  * - Ưu tiên: title + media ID (ví dụ: image_12345.jpg)
- * - Nếu media ID không tồn tại: dùng cơ chế collision-safe (ví dụ: image_001.jpg)
+ * - Nếu thiếu ID, chỉ thêm hậu tố khi bị trùng tên.
  * - Đảm bảo mỗi selected media trong một batch phải có filename unique (không trùng lặp)
  * - Filename hợp lệ trên Linux, loại bỏ ký tự nguy hiểm, chống path traversal, extension đúng
- * - `img.filePrefix` (số thứ tự "001_" — xem `numberInOrder`) đứng đầu tên để thư
- *   mục tải về sắp theo tên là đúng thứ tự trên trang
+ * - `img.filePrefix` đã được chốt trước khi tách video tải qua yt-dlp.
  */
-function generateBatchMediaFilenames(items, defaultReferer, numberFiles) {
+function generateBatchMediaFilenames(items, defaultReferer) {
   const usedNames = new Set()
-  return items.map((img, idx) => {
+  return items.map((img) => {
     // 1. Xác định extension chuẩn
     let ext = (img.ext || '').toLowerCase().replace(/[^a-z0-9]/g, '')
     if (!ext && img.url) {
       const match = img.url.split('?')[0].match(/\.([a-zA-Z0-9]{3,4})$/)
       if (match) ext = match[1].toLowerCase()
     }
-    if (!ext) ext = 'jpg'
+    if (!ext) ext = img.type === 'video' ? 'mp4' : 'jpg'
 
     // 2. Làm sạch title và tách extension nếu title đã chứa
     let rawTitle = (img.title || 'image').trim()
@@ -123,10 +123,6 @@ function generateBatchMediaFilenames(items, defaultReferer, numberFiles) {
       } else {
         baseName = `${cleanTitle}_${cleanId}`
       }
-    } else if (numberFiles) {
-      // Cơ chế collision-safe khi không có media ID
-      const indexStr = String(idx + 1).padStart(3, '0')
-      baseName = `${cleanTitle}_${indexStr}`
     } else {
       baseName = cleanTitle
     }
@@ -200,12 +196,12 @@ const StreamRow = memo(function StreamRow({ stream, isBusy, onDownload }) {
 })
 
 /** Một ô trong lưới album của kết quả tải đơn. */
-const AlbumGridItem = memo(function AlbumGridItem({ img, isSelected, videoBadge, onToggle, onDownload }) {
+const AlbumGridItem = memo(function AlbumGridItem({ img, position, videoBadge, onToggle, onDownload }) {
   const thumbSrc = previewSrcOf(img)
   return (
     <div
-      className={`album-item ${isSelected ? 'is-selected' : ''}`}
-      onClick={() => onToggle(img.id)}
+      className={`album-item ${position ? 'is-selected' : ''}`}
+      onClick={() => onToggle(img)}
     >
       {thumbSrc ? (
         <img
@@ -233,20 +229,24 @@ const AlbumGridItem = memo(function AlbumGridItem({ img, isSelected, videoBadge,
       <input
         type="checkbox"
         className="album-checkbox"
-        checked={isSelected}
+        aria-label={`Chọn ${img.title || (img.type === 'video' ? 'video' : 'ảnh')}`}
+        checked={Boolean(position)}
         readOnly
       />
-      <button
-        type="button"
-        className="album-download-btn"
-        onClick={(e) => {
-          e.stopPropagation()
-          onDownload(img)
-        }}
-        title={img.type === 'video' ? 'Tải video này' : 'Tải ảnh này'}
-      >
-        <IconDownload className="w-3 h-3" />
-      </button>
+      {position && <span className="selection-order" title="Thứ tự chọn">#{position}</span>}
+      {onDownload && (
+        <button
+          type="button"
+          className="album-download-btn"
+          onClick={(e) => {
+            e.stopPropagation()
+            onDownload(img)
+          }}
+          title={img.type === 'video' ? 'Tải video này' : 'Tải ảnh này'}
+        >
+          <IconDownload className="w-3 h-3" />
+        </button>
+      )}
     </div>
   )
 })
@@ -262,7 +262,11 @@ const ALBUM_PAGE_SIZE = 120
  * "Chọn tất cả" / tải vẫn áp dụng cho toàn bộ album, kể cả phần chưa vẽ.
  * Mỗi kết quả mới phải gắn `key` mới để lưới bắt đầu lại từ trang đầu.
  */
-const AlbumGrid = memo(function AlbumGrid({ images, selected, videoOrder, onToggle, onDownload }) {
+const AlbumGrid = memo(function AlbumGrid({ images, positions, onToggle, onDownload }) {
+  const videoOrder = useMemo(() => {
+    const videos = images.filter((img) => img.type === 'video')
+    return new Map(videos.map((img, i) => [img, i + 1]))
+  }, [images])
   const [limit, setLimit] = useState(ALBUM_PAGE_SIZE)
   const sentinelRef = useRef(null)
   const shown = images.length > limit ? images.slice(0, limit) : images
@@ -286,12 +290,12 @@ const AlbumGrid = memo(function AlbumGrid({ images, selected, videoOrder, onTogg
   return (
     <>
       <div className="album-grid">
-        {shown.map((img) => (
+        {shown.map((img, index) => (
           <AlbumGridItem
-            key={img.id}
+            key={index}
             img={img}
-            isSelected={Boolean(selected[img.id])}
-            videoBadge={videoOrder.total > 1 ? `${videoOrder.indexOf.get(img.id)}/${videoOrder.total}` : 'Video'}
+            position={positions.get(img)}
+            videoBadge={videoOrder.size > 1 ? `${videoOrder.get(img)}/${videoOrder.size}` : 'Video'}
             onToggle={onToggle}
             onDownload={onDownload}
           />
@@ -309,58 +313,87 @@ const AlbumGrid = memo(function AlbumGrid({ images, selected, videoOrder, onTogg
 })
 
 /** Một dòng trong danh sách kết quả "Nhiều link". */
-const BatchResultRow = memo(function BatchResultRow({ media, index, isSelected, isBusy, onToggle, onDownload }) {
+const BatchResultRow = memo(function BatchResultRow({ group, positions, isBusy, onToggle, onToggleGroup, onDownload }) {
+  const { media, files, linkNumber } = group
+  const [expanded, setExpanded] = useState(false)
   const thumbSrc = safeThumbSrc(media.thumbnail, media.highResThumbnail)
+  const ranks = files.map((file) => positions.get(file)).filter(Boolean)
+  const count = ranks.length
+  const all = count === files.length
+  const partial = count > 0 && !all
+  const first = Math.min(...ranks)
+  const last = Math.max(...ranks)
+  const contiguous = count > 0 && last - first + 1 === count
+
   return (
-    <div
-      className={`batch-row-item ${isSelected ? 'is-selected' : ''}`}
-      onClick={() => onToggle(index)}
-    >
-      <input
-        type="checkbox"
-        checked={isSelected}
-        onChange={() => onToggle(index)}
-        onClick={(e) => e.stopPropagation()}
-        aria-label={`Chọn ${media.title || 'liên kết'}`}
-      />
-      {thumbSrc ? (
-        <img
-          src={thumbSrc}
-          alt=""
-          className="batch-item-thumb"
-          loading="lazy"
-          decoding="async"
-          onError={(e) => {
-            e.target.style.display = 'none'
-          }}
-        />
-      ) : (
-        <div className="batch-item-thumb thumb-placeholder">
-          <IconVideo className="w-3.5 h-3.5" />
-        </div>
-      )}
-      <div className="batch-item-info">
-        <span className="batch-item-title" title={media.title}>
-          {media.title || 'Liên kết'}
-        </span>
-        <span className="batch-item-sub">
-          {media.platform?.toUpperCase()}
-          {media.duration ? ` • ${media.duration}` : ''}
-        </span>
-      </div>
-      <button
-        type="button"
-        className="minimal-small-btn btn-success"
-        onClick={(e) => {
-          e.stopPropagation()
-          onDownload(media)
-        }}
-        disabled={isBusy}
-        title={media.streams?.length ? 'Tải định dạng tốt nhất' : 'Tải toàn bộ ảnh/video của bài vào một thư mục'}
+    <div className="batch-group">
+      <div
+        className={`batch-row-item ${count ? 'is-selected' : ''}`}
+        onClick={() => onToggleGroup(files)}
       >
-        <IconDownload className="w-3.5 h-3.5" />
-        <span>{isBusy ? 'Đang tải...' : 'Tải về'}</span>
-      </button>
+        <input
+          type="checkbox"
+          checked={all}
+          ref={(el) => { if (el) el.indeterminate = partial }}
+          onChange={() => onToggleGroup(files)}
+          onClick={(e) => e.stopPropagation()}
+          aria-label={`Chọn toàn bộ link ${linkNumber}`}
+        />
+        {thumbSrc ? (
+          <img
+            src={thumbSrc}
+            alt=""
+            className="batch-item-thumb"
+            loading="lazy"
+            decoding="async"
+            onError={(e) => { e.target.style.display = 'none' }}
+          />
+        ) : (
+          <div className="batch-item-thumb thumb-placeholder">
+            <IconVideo className="w-3.5 h-3.5" />
+          </div>
+        )}
+        <div className="batch-item-info">
+          <span className="batch-item-title" title={media.title}>
+            {linkNumber}. {media.title || 'Liên kết'}
+          </span>
+          <span className="batch-item-sub">
+            {media.platform?.toUpperCase()}
+            {media.duration ? ` • ${media.duration}` : ''}
+            {count > 0 && ` • Đã chọn ${count}/${files.length}`}
+            {contiguous && <strong title="Thứ tự chọn"> #{first}{last !== first && `–${last}`}</strong>}
+          </span>
+        </div>
+        {files.length > 1 && (
+          <button
+            type="button"
+            className="minimal-small-btn"
+            aria-expanded={expanded}
+            onClick={(e) => {
+              e.stopPropagation()
+              setExpanded((open) => !open)
+            }}
+          >
+            {expanded ? 'Thu gọn' : `Chọn tệp (${files.length})`}
+          </button>
+        )}
+        <button
+          type="button"
+          className="minimal-small-btn btn-success"
+          onClick={(e) => {
+            e.stopPropagation()
+            onDownload(group)
+          }}
+          disabled={isBusy}
+          title={count ? 'Chỉ tải các tệp đã chọn ở link này' : 'Tải riêng link này'}
+        >
+          <IconDownload className="w-3.5 h-3.5" />
+          <span>{isBusy ? 'Đang tải...' : partial ? `Tải (${count})` : 'Tải về'}</span>
+        </button>
+      </div>
+      {expanded && (
+        <AlbumGrid images={files} positions={positions} onToggle={onToggle} />
+      )}
     </div>
   )
 })
@@ -370,6 +403,7 @@ const BATCH_PLACEHOLDER = `Dán một hoặc nhiều liên kết, mỗi link m�
 function LinkDownloader({ onShowToast, dlOptions = {} }) {
   // Shared download options từ App level (persist qua localStorage)
   const {
+    confirmDownload,
     videoContainer = 'auto',
     accelerate = false,
     embedMetadata = true,
@@ -405,9 +439,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
   // Kết quả sau khi phân tích
   const [singleMedia, setSingleMedia] = useState(null)
   const [batchMedias, setBatchMedias] = useState([])
-  const [selectedBatchIds, setSelectedBatchIds] = useState({})
+  const { selected, positions, toggle, toggleGroup, replace: clearSelection } = useMediaSelection()
   const [streamFilter, setStreamFilter] = useState('all') // 'all' | 'full' | 'mute' | 'audio'
-  const [selectedImages, setSelectedImages] = useState({})
   // Mỗi lượt tải một thẻ tiến trình riêng — tải song song không còn ghi đè nhau
   const {
     tasks: downloadTasks,
@@ -677,7 +710,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
         // được đánh dấu theo id (1, 2, 3...) nên album mới hiện sẵn các ô đã chọn và
         // "Tải ZIP" tải luôn những ảnh người dùng chưa hề chọn; mốc "Cắt đoạn" của
         // video trước cũng âm thầm cắt cụt video sau.
-        setSelectedImages({})
+        clearSelection()
         setUserSelectedSubLang('')
         resetTrimmer()
         // Tab lọc của kết quả trước không áp sang kết quả mới: đang ở "Âm thanh" (vừa tải
@@ -751,7 +784,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
         // Có kết quả nhưng không có luồng / tệp nào (trang DRM...): trước đây được đánh ✓
         // kèm nút "Tải về" mà bấm vào chỉ nhận lỗi.
         if (!hasDownloadableContent(item)) throw new Error(noDownloadableContentReason(item))
-        results.push(item)
+        results.push({ media: item, files: batchFilesFor(item), linkNumber: i + 1 })
         markLink(key, { state: 'ok', note: item.title || '' })
       } catch (err) {
         if (cancelRef.current) break
@@ -777,7 +810,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
 
     if (results.length > 0) {
       setBatchMedias(results)
-      setSelectedBatchIds({})
+      clearSelection()
       setSingleMedia(null)
       // Thu danh sách link lại để phần kết quả có đủ chỗ (link lỗi vẫn đếm ở thanh thống kê)
       setIsLinkListHidden(true)
@@ -901,6 +934,9 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
       return
     }
 
+    const isAudioOnly = stream.streamType === 'audio'
+    const plan = isAudioOnly ? null : await confirmDownload([stream])
+    if (!isAudioOnly && !plan) return
     const targetDir = await pickTargetDir('Đã huỷ tải vì chưa chọn thư mục lưu')
     if (targetDir === null) return
 
@@ -913,7 +949,6 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
 
     let unlisten = null
     try {
-      const isAudioOnly = stream.streamType === 'audio'
       const isMute = stream.streamType === 'mute'
 
       try {
@@ -947,6 +982,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
 
       const res = await startNativeDownload({
         url: downloadUrl,
+        filePrefix: plan?.items[0].filePrefix,
         formatId: downloadFormatId,
         isAudio: isAudioOnly,
         isMute: isMute,
@@ -1064,7 +1100,10 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
   }
 
   // Tải ảnh album đơn lẻ
-  const handleDownloadImage = async (img) => {
+  const handleDownloadImage = async (image) => {
+    const plan = await confirmDownload([image])
+    if (!plan) return
+    const [img] = plan.items
     const targetDir = await pickTargetDir('Đã huỷ tải vì chưa chọn thư mục lưu')
     if (targetDir === null) return
 
@@ -1092,6 +1131,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
         res = await startNativeDownload({
           url: img.url,
           title: img.title || singleMedia?.title,
+          filePrefix: img.filePrefix,
           destDir: targetDir,
           referer: pageReferer || undefined,
           embedMetadata,
@@ -1103,7 +1143,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
           platform: singleMedia?.platform,
         })
       } else {
-        const generated = generateBatchMediaFilenames([img], pageReferer, numberFiles)
+        const generated = generateBatchMediaFilenames([img], pageReferer)
         const filename = generated[0]?.filename || `${sanitizeFilenamePart(img.title || 'photo')}.${img.ext || 'jpg'}`
         res = await downloadDirectFile({
           url: img.url,
@@ -1147,42 +1187,21 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
   const albumImages = useMemo(
     () =>
       (singleMedia?.images || []).filter(
-        (img) =>
-          img.type === 'image' ||
-          img.type === 'gif' ||
+        (img) => img?.url && (
+          img.type === 'image' || img.type === 'gif' ||
           (img.type === 'video' && singleMedia?.type === 'album')
+        )
       ),
     [singleMedia]
   )
-  const albumVideoOrder = useMemo(() => {
-    const videos = albumImages.filter((img) => img.type === 'video')
-    return { total: videos.length, indexOf: new Map(videos.map((img, i) => [img.id, i + 1])) }
-  }, [albumImages])
-  const selectedImageCount = useMemo(
-    () => Object.values(selectedImages).filter(Boolean).length,
-    [selectedImages]
-  )
+  const batchFiles = useMemo(() => batchMedias.flatMap((group) => group.files), [batchMedias])
+  const selectedCount = selected.size
   const isAlbumBusy = isSourceBusy('album')
-  const isBatchZipBusy = isSourceBusy('batch-zip')
+  const isBatchBusy = isSourceBusy('batch')
 
   // Danh tính cố định cho các ô / dòng đã memo
   const handleStreamDownload = useStableCallback((stream) => handleDownloadStream(stream))
   const handleImageDownload = useStableCallback(handleDownloadImage)
-  const handleToggleImage = useCallback((id) => {
-    setSelectedImages((prev) => ({ ...prev, [id]: !prev[id] }))
-  }, [])
-
-  const handleToggleSelectAllImages = () => {
-    if (selectedImageCount === albumImages.length) {
-      setSelectedImages({})
-    } else {
-      const all = {}
-      albumImages.forEach((img) => {
-        all[img.id] = true
-      })
-      setSelectedImages(all)
-    }
-  }
 
   // Tải nhiều tệp vào CÙNG một thư mục album qua nhiều bước: tệp tải thẳng bằng curl
   // (một lượt), các mục cần yt-dlp (video nhúng, luồng HLS, video của bài) lần lượt
@@ -1319,6 +1338,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
         },
         failures,
         failedCount,
+        previewCount,
       }
     }
 
@@ -1337,8 +1357,12 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
     return { res, failures, failedCount, previewCount }
   }
 
-  // Tải trực tiếp các tệp ảnh/video của MỘT bài đăng vào thư mục riêng (hoặc nén ZIP)
-  const downloadMediaFiles = async ({ media, items: itemsToDownload, asZip, albumName: customAlbumName, sourceKey }) => {
+  // Một lượt tải dùng chung dãy số cho mọi link, cả thư mục và ZIP.
+  const downloadMediaFiles = async ({ media, items, selection, asZip = false, albumName, sourceKey }) => {
+    const plan = await confirmDownload(items, { selected: selection, asZip, albumName })
+    if (!plan) return
+    const { items: itemsToDownload, albumName: customAlbumName } = plan
+    const platform = media?.platform || itemsToDownload[0]?.platform
     const targetDir = await pickTargetDir('Đã huỷ vì chưa chọn thư mục lưu')
     if (targetDir === null) return
 
@@ -1357,8 +1381,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
 
     // Trang chứa bài viết: máy chủ ảnh hay chặn tải khi thiếu Referer đúng trang
     const pageReferer = media?.referer || media?.originalUrl
-    const numbered = numberInOrder(itemsToDownload, startNumber, numberFiles)
-    const { direct, viaYtdlp } = splitByDownloader(numbered)
+    // Khi gom nhiều link, giữ yt-dlp cho cả video MP4 để áp dụng định dạng đã chọn.
+    const { direct, viaYtdlp } = splitByDownloader(itemsToDownload, { allVideosViaYtdlp: !media })
     let unlisten = null
     try {
       if (viaYtdlp.length > 0) {
@@ -1368,19 +1392,14 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
           taskId,
           albumName: customAlbumName,
           targetDir,
-          fileItems: generateBatchMediaFilenames(
-            direct.map((img) => ({ ...img, referer: pageReferer })),
-            pageReferer,
-            numberFiles
-          ),
-          ytdlpItems: viaYtdlp.map((img, i) => ({
-            url: img.url,
-            title: img.title || (viaYtdlp.length > 1 ? `${media?.title || 'video'} (video ${i + 1})` : media?.title),
-            referer: pageReferer,
-            filePrefix: img.filePrefix,
+          fileItems: generateBatchMediaFilenames(direct, pageReferer),
+          ytdlpItems: viaYtdlp.map((img) => ({
+            ...img,
+            title: img.title || media?.title,
+            referer: img.referer || pageReferer,
           })),
           asZip,
-          platform: media?.platform,
+          platform,
         })
         if (!outcome) return
         const { res, failures, failedCount, previewCount } = outcome
@@ -1420,21 +1439,13 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
         console.warn('Cannot attach progress listener:', e)
       }
 
-      const itemsPayload = generateBatchMediaFilenames(
-        numbered.map((img) => ({
-          ...img,
-          referer: pageReferer,
-        })),
-        pageReferer,
-        numberFiles
-      )
       const res = await downloadAlbumBatch({
-        items: itemsPayload,
+        items: generateBatchMediaFilenames(direct, pageReferer),
         albumName: customAlbumName,
         destDir: targetDir,
-        asZip: asZip,
+        asZip,
         taskId,
-        platform: media?.platform,
+        platform,
       })
       if (res && res.success === false) {
         // Tải xong nhưng nén ZIP hỏng — báo đúng thay vì "Hoàn tất".
@@ -1482,208 +1493,44 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
     }
   }
 
-  const handleDownloadAlbum = async (asZip = false) => {
-    const itemsToDownload = albumImages.filter((img) => selectedImages[img.id])
-    if (itemsToDownload.length === 0) {
-      onShowToast?.({ type: 'warning', title: 'Hãy chọn ít nhất 1 tệp để tải' })
-      return
-    }
+  const handleDownloadAlbum = (asZip) => downloadMediaFiles({
+    media: singleMedia,
+    items: albumImages,
+    selection: selected,
+    asZip,
+    albumName: `${singleMedia?.title || 'Album'}_Media`,
+    sourceKey: 'album',
+  })
 
-    let customAlbumName = `${singleMedia?.title || 'Album'}_Media`
-    if (asZip) {
-      const promptResult = window.prompt(
-        'Tên file quá dài có thể gây lỗi nén ZIP. Nhập tên file ZIP bạn muốn (để trống sẽ dùng tên mặc định):',
-        customAlbumName
-      )
-      if (promptResult === null) {
-        // Người dùng ấn Cancel
-        return
-      }
-      if (promptResult.trim() !== '') {
-        customAlbumName = promptResult.trim()
-      }
-    }
+  const handleDownloadBatch = (asZip) => downloadMediaFiles({
+    items: batchFiles,
+    selection: selected,
+    asZip,
+    albumName: 'Batch_Media',
+    sourceKey: 'batch',
+  })
 
-    await downloadMediaFiles({
-      media: singleMedia,
-      items: itemsToDownload,
-      asZip,
-      albumName: customAlbumName,
-      sourceKey: 'album',
+  const batchItemSourceKey = ({ media, files }) =>
+    files.length === 1 && media.streams?.length
+      ? streamSourceKey(media, media.streams[0])
+      : `post:${media.id || media.originalUrl || ''}`
+
+  const handleBatchItemDownload = useStableCallback((group) => {
+    const { media, files } = group
+    if (files.length === 1 && media.streams?.length) {
+      return handleDownloadStream(media.streams[0], media)
+    }
+    // Nút của một link chỉ tải các tệp đã chọn ở link đó, hoặc cả bài nếu chưa chọn.
+    const inGroup = new Set(files)
+    const subset = new Set([...selected].filter((file) => inGroup.has(file)))
+    return downloadMediaFiles({
+      media,
+      items: files,
+      selection: subset.size ? subset : undefined,
+      albumName: `${media.title || 'Album'}_Media`,
+      sourceKey: batchItemSourceKey(group),
     })
-  }
-
-  // Khoá "đang bận" của nút "Tải về" ở từng mục trong danh sách nhiều link —
-  // phải khớp đúng khoá mà nhánh tải tương ứng bên dưới dùng.
-  const batchItemSourceKey = (media) => {
-    if (media.streams?.length) return streamSourceKey(media, media.streams[0])
-    if (media.images?.some((img) => img?.url)) return `post:${media.id || media.originalUrl || ''}`
-    return streamSourceKey(media, { quality: 'Tự động' })
-  }
-
-  // "Tải về" của một mục trong danh sách nhiều link. Bài chỉ có ảnh (không có
-  // stream video) trước đây vẫn bị đưa qua yt-dlp — luôn thất bại với "No video
-  // formats found". Nay tải thẳng các tệp ảnh/video của bài vào một thư mục.
-  const handleDownloadBatchItem = (media) => {
-    if (media.streams?.length) {
-      handleDownloadStream(media.streams[0], media)
-      return
-    }
-    const files = (media.images || []).filter((img) => img?.url)
-    if (files.length > 0) {
-      downloadMediaFiles({
-        media,
-        items: files,
-        asZip: false,
-        albumName: `${media.title || 'Album'}_Media`,
-        sourceKey: batchItemSourceKey(media),
-      })
-      return
-    }
-    handleDownloadStream({ quality: 'Tự động' }, media)
-  }
-
-  const handleBatchItemDownload = useStableCallback((media) => handleDownloadBatchItem(media))
-  const handleToggleBatchItem = useCallback((index) => {
-    setSelectedBatchIds((prev) => ({ ...prev, [index]: !prev[index] }))
-  }, [])
-
-  const selectedBatchCount = useMemo(
-    () => Object.values(selectedBatchIds).filter(Boolean).length,
-    [selectedBatchIds]
-  )
-
-  const handleToggleSelectAllBatch = () => {
-    if (selectedBatchCount === batchMedias.length) {
-      setSelectedBatchIds({})
-      return
-    }
-
-    const all = {}
-    batchMedias.forEach((_, index) => {
-      all[index] = true
-    })
-    setSelectedBatchIds(all)
-  }
-
-  const handleDownloadBatchZip = async () => {
-    // Chọn theo VỊ TRÍ: hai link khác nhau có thể trả về cùng một media id (vd.
-    // youtu.be/x và youtube.com/watch?v=x) — chọn theo id thì tick một ô là tick cả hai.
-    const itemsToDownload = batchMedias.filter((_, index) => selectedBatchIds[index])
-    if (itemsToDownload.length === 0) {
-      onShowToast?.({ type: 'warning', title: 'Hãy chọn ít nhất 1 mục để tải ZIP' })
-      return
-    }
-
-    const promptResult = window.prompt(
-      'Nhập tên file ZIP (để trống sẽ dùng tên mặc định):',
-      'Batch_Media'
-    )
-    if (promptResult === null) return
-    const albumName = promptResult.trim() || 'Batch_Media'
-
-    const targetDir = await pickTargetDir('Đã huỷ vì chưa chọn thư mục lưu')
-    if (targetDir === null) return
-
-    const taskId = createTaskId()
-    startTask(taskId, {
-      title: `Nén ZIP: ${itemsToDownload.length} mục`,
-      sourceKey: 'batch-zip',
-      progress: {
-        percent: 0,
-        speed: '',
-        eta: '',
-        status: 'preparing',
-        phase: `Chuẩn bị nén ${itemsToDownload.length} mục...`,
-      },
-    })
-
-    // Một mục lỗi (link hết hạn, video bị chặn...) không được làm hỏng cả gói ZIP:
-    // ghi lại rồi tải tiếp, cuối cùng nén những gì đã tải được.
-    try {
-      // Giữ đúng thứ tự: từng link theo thứ tự đã chọn, trong mỗi link là thứ tự ảnh/video
-      // trên trang; đánh số trên cả danh sách rồi mới tách ảnh (curl) / video (yt-dlp).
-      // Mỗi video của bài đăng là một mục tải riêng (bài có 3 video tải đủ 3). Video đi
-      // qua yt-dlp với URL gốc vì stream URL của YouTube là URL ký tạm thời và thường là
-      // HLS playlist.
-      const ordered = numberInOrder(
-        itemsToDownload.flatMap((media) => {
-          const files = media.images || []
-          const videos = files.filter((image) => image.type === 'video')
-          if (files.length === 0) {
-            return [{ kind: 'video', url: media.originalUrl || media.url, title: media.title, platform: media.platform }]
-          }
-          return files.flatMap((image) => {
-            if (image.type === 'image' || image.type === 'gif') {
-              return [{
-                ...image,
-                kind: 'file',
-                referer: media.referer || media.originalUrl,
-                title: image.title || media.title || 'image',
-              }]
-            }
-            if (image.type === 'video') {
-              const i = videos.indexOf(image)
-              return [{
-                kind: 'video',
-                url: image.url,
-                title: videos.length > 1 ? `${media.title || 'media'} (video ${i + 1})` : media.title,
-                referer: media.referer || media.originalUrl,
-                platform: media.platform,
-              }]
-            }
-            return []
-          })
-        }),
-        startNumber,
-        numberFiles
-      )
-      const imageItems = ordered.filter((entry) => entry.kind === 'file')
-      const videoItems = ordered.filter((entry) => entry.kind === 'video')
-
-      const outcome = await downloadIntoAlbum({
-        taskId,
-        albumName,
-        targetDir,
-        fileItems: generateBatchMediaFilenames(imageItems, null, numberFiles),
-        ytdlpItems: videoItems,
-        asZip: true,
-        platform: itemsToDownload[0]?.platform,
-      })
-      if (!outcome) return
-      const { res, failures, failedCount, previewCount } = outcome
-
-      const note = previewNote(previewCount)
-      const baseSummary = failedCount > 0 ? `Đã nén ZIP · ${failedCount} tệp lỗi` : res?.message
-      const summary = note ? `${baseSummary || ''} ${note}`.trim() : baseSummary
-      const failureDetail = failedCount > 0 ? formatFailures(failures) : ''
-      updateTask(taskId, {
-        percent: 100,
-        speed: '',
-        eta: '',
-        status: 'completed',
-        phase: 'Hoàn tất',
-        filePath: res?.file_path,
-        fileName: res?.file_name,
-        message: summary,
-        detail: failureDetail,
-      })
-      onShowToast?.({
-        ...savedToast(res?.file_path, {
-          type: failedCount > 0 || note ? 'warning' : 'success',
-          title: failedCount > 0 ? baseSummary : 'Đã nén ZIP xong',
-          name: res?.file_name,
-          message:
-            failedCount > 0
-              ? `${describeError(failures[0].err).title}. Bấm "Chi tiết" để xem từng tệp lỗi.`
-              : note || undefined,
-        }),
-        detail: failureDetail,
-      })
-    } catch (err) {
-      reportTaskError(taskId, err, 'Nén ZIP thất bại')
-    }
-  }
+  })
 
   const resultNote = useMemo(() => mediaNote(singleMedia), [singleMedia])
 
@@ -1700,9 +1547,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
     setUrl('')
     setSingleMedia(null)
     setBatchMedias([])
-    setSelectedBatchIds({})
+    clearSelection()
     setAsyncResolved(null)
-    setSelectedImages({})
     clearFinishedTasks()
     resetTrimmer()
   }
@@ -1712,8 +1558,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
     setLinkStatus({})
     setIsLinkListHidden(false)
     setBatchMedias([])
-    setSelectedBatchIds({})
-    setSelectedImages({})
+    clearSelection()
     clearFinishedTasks()
   }
 
@@ -1737,7 +1582,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
     if (!val.trim()) {
       setLinkStatus({})
       setBatchMedias([])
-      setSelectedImages({})
+      clearSelection()
       clearFinishedTasks()
     }
   })
@@ -1798,7 +1643,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                   if (!val.trim()) {
                     setSingleMedia(null)
                     setBatchMedias([])
-                    setSelectedImages({})
+                    clearSelection()
                     clearFinishedTasks()
                   }
                 }}
@@ -2083,12 +1928,60 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
       <div className="pane-results-container">
         {/* Tiến trình của mọi lượt tải trong khung này — nằm ngoài khối kết quả để
             đóng kết quả không làm mất nút Huỷ của lượt tải đang chạy */}
-        <DownloadTaskList
-          tasks={downloadTasks}
-          onCancel={handleCancelDownload}
-          onDismiss={dismissTask}
-          onShowToast={onShowToast}
-        />
+        <div className={batchMedias.length ? 'batch-toolbar' : 'link-progress'}>
+          <DownloadTaskList
+            tasks={downloadTasks}
+            onCancel={handleCancelDownload}
+            onDismiss={dismissTask}
+            onShowToast={onShowToast}
+          />
+          {batchMedias.length > 0 && (
+            <div className="batch-results-header">
+              <span>Đã bóc tách {batchMedias.length} liên kết</span>
+              <div className="profile-top-actions">
+                <button
+                  type="button"
+                  className="minimal-small-btn"
+                  onClick={() => toggleGroup(batchFiles)}
+                >
+                  {selectedCount === batchFiles.length ? 'Bỏ chọn' : 'Chọn tất cả'}
+                </button>
+                {selectedCount > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="minimal-small-btn btn-success"
+                      onClick={() => handleDownloadBatch(false)}
+                      disabled={isBatchBusy}
+                    >
+                      <span>📁 Tải thư mục ({selectedCount})</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="minimal-small-btn btn-success"
+                      onClick={() => handleDownloadBatch(true)}
+                      disabled={isBatchBusy}
+                    >
+                      <IconZip className="w-3 h-3" />
+                      <span>Tải ZIP ({selectedCount})</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="minimal-small-btn"
+                  onClick={() => {
+                    setBatchMedias([])
+                    clearSelection()
+                    setIsLinkListHidden(false)
+                  }}
+                >
+                  Xóa kết quả
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Kết quả tải đơn */}
         {singleMedia && (
@@ -2418,17 +2311,17 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
               <div className="album-section">
                 <div className="album-header-bar">
                   <span className="album-count-text">
-                    Album {albumVideoOrder.total > 0 ? 'media' : 'ảnh'} ({albumImages.length} tệp)
+                    Album {albumImages.some((img) => img.type === 'video') ? 'media' : 'ảnh'} ({albumImages.length} tệp)
                   </span>
                   <div className="album-actions-group">
                     <button
                       type="button"
                       className="minimal-small-btn"
-                      onClick={handleToggleSelectAllImages}
+                      onClick={() => toggleGroup(albumImages)}
                     >
-                      {selectedImageCount === albumImages.length ? 'Bỏ chọn' : 'Chọn tất cả'}
+                      {selectedCount === albumImages.length ? 'Bỏ chọn' : 'Chọn tất cả'}
                     </button>
-                    {selectedImageCount > 0 && (
+                    {selectedCount > 0 && (
                       <>
                         <button
                           type="button"
@@ -2437,7 +2330,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                           disabled={isAlbumBusy}
                           title="Tải ảnh trực tiếp vào một thư mục riêng biệt"
                         >
-                          <span>📁 Tải thư mục ({selectedImageCount})</span>
+                          <span>📁 Tải thư mục ({selectedCount})</span>
                         </button>
                         <button
                           type="button"
@@ -2447,7 +2340,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                           title="Đóng gói toàn bộ ảnh đã chọn thành file nén ZIP"
                         >
                           <IconZip className="w-3 h-3" />
-                          <span>Tải ZIP ({selectedImageCount})</span>
+                          <span>Tải ZIP ({selectedCount})</span>
                         </button>
                       </>
                     )}
@@ -2457,9 +2350,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                 <AlbumGrid
                   key={singleMedia.id || singleMedia.originalUrl}
                   images={albumImages}
-                  selected={selectedImages}
-                  videoOrder={albumVideoOrder}
-                  onToggle={handleToggleImage}
+                  positions={positions}
+                  onToggle={toggle}
                   onDownload={handleImageDownload}
                 />
               </div>
@@ -2555,50 +2447,15 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
         {/* Kết quả nhiều link (Batch) */}
         {batchMedias && batchMedias.length > 0 && (
           <div className="batch-results-list">
-            <div className="batch-results-header">
-              <span>Đã bóc tách {batchMedias.length} liên kết</span>
-              <div className="profile-top-actions">
-                <button
-                  type="button"
-                  className="minimal-small-btn"
-                  onClick={handleToggleSelectAllBatch}
-                >
-                  {selectedBatchCount === batchMedias.length ? 'Bỏ chọn' : 'Chọn tất cả'}
-                </button>
-                {selectedBatchCount > 0 && (
-                  <button
-                    type="button"
-                    className="minimal-small-btn btn-success"
-                    onClick={handleDownloadBatchZip}
-                    disabled={isBatchZipBusy}
-                    title="Đóng gói các mục đã chọn thành file ZIP"
-                  >
-                    <IconZip className="w-3 h-3" />
-                    <span>Tải ZIP ({selectedBatchCount})</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="minimal-small-btn"
-                  onClick={() => {
-                    setBatchMedias([])
-                    setSelectedBatchIds({})
-                  }}
-                >
-                  Xóa kết quả
-                </button>
-              </div>
-            </div>
-
             <div className="batch-items-stack">
-              {batchMedias.map((m, idx) => (
+              {batchMedias.map((group) => (
                 <BatchResultRow
-                  key={idx}
-                  media={m}
-                  index={idx}
-                  isSelected={Boolean(selectedBatchIds[idx])}
-                  isBusy={busyKeys.has(batchItemSourceKey(m))}
-                  onToggle={handleToggleBatchItem}
+                  key={`${group.linkNumber}-${group.media.originalUrl}`}
+                  group={group}
+                  positions={positions}
+                  isBusy={busyKeys.has(batchItemSourceKey(group))}
+                  onToggleGroup={toggleGroup}
+                  onToggle={toggle}
                   onDownload={handleBatchItemDownload}
                 />
               ))}

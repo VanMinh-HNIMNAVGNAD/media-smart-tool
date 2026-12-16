@@ -91,12 +91,13 @@ export function needsYtdlpDownload(item) {
 }
 
 /** Chia các tệp được chọn theo cách tải: `direct` (curl) và `viaYtdlp` (yt-dlp), giữ thứ tự. */
-export function splitByDownloader(items) {
+export function splitByDownloader(items, { allVideosViaYtdlp = false } = {}) {
   const direct = []
   const viaYtdlp = []
   for (const item of items || []) {
     if (!item?.url) continue
-    ;(needsYtdlpDownload(item) ? viaYtdlp : direct).push(item)
+    if ((allVideosViaYtdlp && item.type === 'video') || needsYtdlpDownload(item)) viaYtdlp.push(item)
+    else direct.push(item)
   }
   return { direct, viaYtdlp }
 }
@@ -122,11 +123,56 @@ export function parseStartNumber(value) {
 /**
  * Gắn `filePrefix` ("001_", "002_"…) theo đúng thứ tự trong `items`, đếm từ `start`
  * (trang ra thêm ảnh thì lượt tải sau đánh số nối tiếp: start = 4 → "004_", "005_"…).
- * Một tệp duy nhất và start = 1 thì không đánh số.
+ * Với một tệp, vẫn thêm "001_" khi người dùng chọn đánh số rõ ràng.
  */
-export function numberInOrder(items, start = 1, enabled = true) {
+export function numberInOrder(items, start = 1, enabled) {
   const first = parseStartNumber(start)
   const last = first + items.length - 1
-  const numbered = enabled && (items.length > 1 || first > 1)
+  const numbered = enabled ?? (items.length > 1 || first > 1)
   return items.map((item, i) => ({ ...item, filePrefix: numbered ? orderPrefix(first + i, last) : '' }))
+}
+
+/**
+ * Set giữ thứ tự bấm. Dùng chính đối tượng tệp vì các link có thể trùng cả id lẫn URL.
+ * Chọn cả nhóm chỉ nối các tệp còn thiếu. Bấm lại khi đã đủ thì bỏ cả nhóm.
+ */
+export function toggleSelection(selected, group) {
+  const next = new Set(selected)
+  const remove = group.every((item) => selected.has(item))
+  for (const item of group) {
+    if (remove) next.delete(item)
+    else next.add(item)
+  }
+  return next
+}
+
+/** Chốt một dãy số chung trước khi tách tệp tải trực tiếp và video qua yt-dlp. */
+export function prepareDownload(items, selected, mode, start) {
+  let ordered = items
+  if (selected) {
+    ordered = mode === 'source' ? items.filter((item) => selected.has(item)) : Array.from(selected)
+  }
+  return numberInOrder(ordered, start, mode !== 'none')
+}
+
+/** Mỗi link có một nhóm tệp riêng, kể cả khi chỉ có luồng video với nhiều mức chất lượng. */
+export function batchFilesFor(media) {
+  const files = (media.images || []).filter((item) => item?.url)
+  if (files.length) {
+    return files.map((item) => ({
+      ...item,
+      title: item.title || media.title,
+      referer: media.referer || media.originalUrl,
+      platform: media.platform,
+    }))
+  }
+  // Dùng trang gốc để yt-dlp lấy lại URL ký tạm thời khi tải.
+  return [{
+    type: 'video',
+    via: 'ytdlp',
+    url: media.originalUrl || media.url || media.streams?.[0]?.url,
+    title: media.title,
+    referer: downloadRefererFor(media),
+    platform: media.platform,
+  }]
 }

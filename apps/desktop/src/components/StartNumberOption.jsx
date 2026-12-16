@@ -22,7 +22,7 @@ export default function StartNumberOption({ enabled, onEnabledChange, value = 1,
           checked={enabled}
           onChange={(e) => onEnabledChange(e.target.checked)}
         />
-        <span>Đánh số đầu tên tệp</span>
+        <span>Mặc định đánh số đầu tên tệp</span>
       </label>
       {enabled && (
         <label className="checkbox-opt-label start-number-opt">

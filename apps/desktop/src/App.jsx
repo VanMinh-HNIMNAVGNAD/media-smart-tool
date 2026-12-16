@@ -6,12 +6,13 @@ import DownloadHistoryModal from './components/DownloadHistoryModal'
 import CookieManager from './components/CookieManager'
 import ToolsManagerModal from './components/ToolsManagerModal'
 import RenumberModal from './components/RenumberModal'
+import DownloadNamingDialog from './components/DownloadNamingDialog'
 import ToastStack from './components/ToastStack'
 import ErrorBoundary from './components/ErrorBoundary'
 import { normalizeToast } from './utils/toasts'
 import { pendingToolUpdates, toolUpdateKey, toolUpdateToast } from './utils/toolUpdates'
 import { checkToolUpdates } from './services/api'
-import { parseStartNumber } from './utils/media'
+import { parseStartNumber, prepareDownload } from './utils/media'
 import './App.css'
 
 // Hiện tối đa chừng này thông báo cùng lúc; cái cũ nhất bị đẩy ra trước
@@ -54,6 +55,21 @@ function App() {
   const [numberFiles, setNumberFiles] = useState(() => getLS('dl_number_files', true))
   // Số bắt đầu của tiền tố thứ tự "001_" — nối tiếp khi trang ra thêm ảnh
   const [startNumber, setStartNumber] = useState(() => parseStartNumber(getLS('dl_start_number', 1)))
+  const [namingRequest, setNamingRequest] = useState(null)
+
+  // Giữ nguyên lựa chọn tại thời điểm bấm tải. Chỉ tạo tác vụ sau khi xác nhận.
+  const confirmDownload = useCallback(async (items, { selected, albumName, asZip = false } = {}) => {
+    const count = selected?.size ?? items.length
+    if (!count) return null
+    const choice = await new Promise((resolve) => {
+      setNamingRequest({ count, canReorder: Boolean(selected && count > 1), albumName, asZip, resolve })
+    })
+    if (!choice) return null
+    return {
+      items: prepareDownload(items, selected, choice.mode, choice.start),
+      albumName: choice.albumName,
+    }
+  }, [])
 
   const handleSetVideoContainer = useCallback((v) => { setVideoContainer(v); setLS('dl_video_container', v) }, [])
   const handleSetAccelerate = useCallback((v) => { setAccelerate(v); setLS('dl_accelerate', v) }, [])
@@ -70,6 +86,7 @@ function App() {
   // thông báo (toast) bật/tắt không còn kéo theo việc vẽ lại toàn bộ lưới kết quả.
   const sharedDlOptions = useMemo(
     () => ({
+      confirmDownload,
       videoContainer,
       accelerate,
       embedMetadata,
@@ -86,6 +103,7 @@ function App() {
       onStartNumberChange: handleSetStartNumber,
     }),
     [
+      confirmDownload,
       videoContainer,
       accelerate,
       embedMetadata,
@@ -185,6 +203,17 @@ function App() {
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
 
       {/* Modals */}
+      {namingRequest && (
+        <DownloadNamingDialog
+          {...namingRequest}
+          numberFiles={numberFiles}
+          startNumber={startNumber}
+          onFinish={(choice) => {
+            setNamingRequest(null)
+            namingRequest.resolve(choice)
+          }}
+        />
+      )}
       <DownloadHistoryModal
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}

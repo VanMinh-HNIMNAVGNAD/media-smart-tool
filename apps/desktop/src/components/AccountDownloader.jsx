@@ -25,7 +25,8 @@ import { DownloadTaskList } from './DownloadProgressCard'
 import { useDownloadTasks, parseSpeed, formatSpeed } from '../hooks/useDownloadTasks'
 import { useStableCallback } from '../hooks/useStableCallback'
 import { describeError, errorText, previewCountOf, previewNote } from '../utils/messages'
-import { concurrentFragmentsFor, numberInOrder } from '../utils/media'
+import { useMediaSelection } from '../hooks/useMediaSelection'
+import { concurrentFragmentsFor } from '../utils/media'
 import StartNumberOption from './StartNumberOption'
 import { containerNote, optionLimits } from '../utils/downloadOptions'
 import { errorToast, openFolderAction, savedToast } from '../utils/toasts'
@@ -50,7 +51,7 @@ function safeMediaTitle(item, fallback = 'media') {
   if (item?.postId) {
     parts.push(item.postId)
   }
-  if (item?.totalInPost > 1 && item?.indexInPost) {
+  if (item?.filePrefix && item.totalInPost > 1 && item.indexInPost) {
     parts.push(`${String(item.indexInPost).padStart(2, '0')}of${item.totalInPost}`)
   }
   parts.push(item?.id ?? '')
@@ -73,12 +74,12 @@ function safeMediaTitle(item, fallback = 'media') {
  * là giao diện giật, CPU tăng vọt, có lúc đứng hẳn. Nay ô chỉ vẽ lại khi chính nó
  * đổi (chọn / bỏ chọn / bắt đầu hoặc xong tải).
  */
-const ProfileGridItem = memo(function ProfileGridItem({ item, isSelected, isDownloading, onToggle, onDownload }) {
+const ProfileGridItem = memo(function ProfileGridItem({ item, position, isDownloading, onToggle, onDownload }) {
   const thumbSrc = previewSrcOf(item)
   return (
     <div
-      className={`profile-grid-item ${isSelected ? 'is-selected' : ''}`}
-      onClick={() => onToggle(item.id)}
+      className={`profile-grid-item ${position ? 'is-selected' : ''}`}
+      onClick={() => onToggle(item)}
     >
       <div className="profile-item-thumb-box">
         {thumbSrc ? (
@@ -103,13 +104,15 @@ const ProfileGridItem = memo(function ProfileGridItem({ item, isSelected, isDown
         <input
           type="checkbox"
           className="profile-item-checkbox"
-          checked={isSelected}
+          aria-label={`Chọn ${item.title || 'tệp'}`}
+          checked={Boolean(position)}
           onChange={(e) => {
             e.stopPropagation()
-            onToggle(item.id)
+            onToggle(item)
           }}
           onClick={(e) => e.stopPropagation()}
         />
+        {position && <span className="selection-order" title="Thứ tự chọn">#{position}</span>}
       </div>
 
       <div className="profile-item-details">
@@ -161,7 +164,7 @@ const GRID_PAGE_SIZE = 240
  *
  * Mỗi kết quả quét mới phải gắn `key` mới để lưới bắt đầu lại từ trang đầu.
  */
-const ProfileGrid = memo(function ProfileGrid({ items, selectedIds, busyItemKey, onToggle, onDownload }) {
+const ProfileGrid = memo(function ProfileGrid({ items, positions, busyItemKey, onToggle, onDownload }) {
   const busy = useMemo(() => new Set(busyItemKey ? busyItemKey.split('\n') : []), [busyItemKey])
   const [limit, setLimit] = useState(GRID_PAGE_SIZE)
   const sentinelRef = useRef(null)
@@ -188,11 +191,11 @@ const ProfileGrid = memo(function ProfileGrid({ items, selectedIds, busyItemKey,
   return (
     <>
       <div className="profile-grid">
-        {shown.map((item) => (
+        {shown.map((item, index) => (
           <ProfileGridItem
-            key={item.id}
+            key={index}
             item={item}
-            isSelected={Boolean(selectedIds[item.id])}
+            position={positions.get(item)}
             isDownloading={busy.has(`item:${item.id}`)}
             onToggle={onToggle}
             onDownload={onDownload}
@@ -213,6 +216,7 @@ const ProfileGrid = memo(function ProfileGrid({ items, selectedIds, busyItemKey,
 function AccountDownloader({ onShowToast, dlOptions = {} }) {
   // Shared download options từ App level
   const {
+    confirmDownload,
     videoContainer = 'auto',
     accelerate = false,
     embedMetadata = true,
@@ -251,7 +255,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
   const [profileResult, setProfileResult] = useState(null)
   // Tăng mỗi lần có kết quả quét mới → lưới (vẽ dần) bắt đầu lại từ trang đầu
   const [resultSeq, setResultSeq] = useState(0)
-  const [selectedBatchIds, setSelectedBatchIds] = useState({})
+  const { selected, positions, toggle, toggleGroup, replace: replaceSelection } = useMediaSelection()
   const [isCancellingCrawl, setIsCancellingCrawl] = useState(false)
   const crawlTaskRef = useRef(null)
   // Bấm Huỷ thì lượt quét kết thúc bằng lỗi "Đã huỷ...": không được báo như lỗi thật
@@ -274,15 +278,12 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
   const activePlatform = selectedPlatform !== 'auto' ? selectedPlatform : (detected || undefined)
 
   const profileMediaList = useMemo(() => profileResult?.media || [], [profileResult])
-  const selectedProfileCount = useMemo(
-    () => Object.values(selectedBatchIds).filter(Boolean).length,
-    [selectedBatchIds]
-  )
+  const selectedProfileCount = selected.size
 
   const handleClearAccount = () => {
     setAccountInput('')
     setProfileResult(null)
-    setSelectedBatchIds({})
+    replaceSelection()
     clearFinishedTasks()
     setStatusText('')
   }
@@ -364,7 +365,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
       } else if (resultData && resultData.media && resultData.media.length > 0) {
         setProfileResult(resultData)
         setResultSeq((seq) => seq + 1)
-        setSelectedBatchIds({})
+        replaceSelection()
         // `notice`: chỉ quét được một phần (vd. Instagram đổi API mục Bài viết → chỉ có Reels)
         onShowToast?.({
           type: resultData.notice ? 'warning' : 'success',
@@ -464,7 +465,10 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
   })
 
   // Tải 1 tệp trong profile
-  const handleDownloadProfileItem = async (item) => {
+  const handleDownloadProfileItem = async (source) => {
+    const plan = await confirmDownload([source])
+    if (!plan) return
+    const [item] = plan.items
     const targetDir = await pickTargetDir('Đã huỷ tải vì chưa chọn thư mục lưu')
     if (targetDir === null) return
 
@@ -498,7 +502,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
         // Ảnh là liên kết CDN trực tiếp — tải thẳng, không cần cho qua yt-dlp
         res = await downloadDirectFile({
           url: item.url,
-          filename: safeMediaTitle(item, 'image'),
+          filename: item.filePrefix + safeMediaTitle(item, 'image'),
           referer: profileResult?.url,
           destDir: targetDir,
           platform: profileResult?.platform || item.platform,
@@ -508,6 +512,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
         res = await startNativeDownload({
           url: item.url,
           title: safeMediaTitle(item),
+          filePrefix: item.filePrefix,
           destDir: targetDir,
           embedMetadata,
           embedThumbnail,
@@ -553,61 +558,20 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
     () => [...busyKeys].filter((key) => String(key).startsWith('item:')).sort().join('\n'),
     [busyKeys]
   )
-  const handleToggleItem = useCallback((id) => {
-    setSelectedBatchIds((prev) => ({ ...prev, [id]: !prev[id] }))
-  }, [])
-
-  // Chọn tất cả
-  const handleToggleSelectAllProfile = () => {
-    if (selectedProfileCount === profileMediaList.length) {
-      setSelectedBatchIds({})
-    } else {
-      const all = {}
-      profileMediaList.forEach((it) => {
-        all[it.id] = true
-      })
-      setSelectedBatchIds(all)
-    }
-  }
-
   const isProfileBatchBusy = isSourceBusy('profile-batch')
 
   // Tải hàng loạt (thư mục riêng hoặc nén ZIP)
   const handleDownloadProfileBatch = async (asZip = false) => {
-    const itemsToDownload = profileMediaList.filter((it) => selectedBatchIds[it.id])
-    if (itemsToDownload.length === 0) {
-      onShowToast?.({ type: 'warning', title: 'Hãy chọn ít nhất 1 tệp để tải' })
-      return
-    }
-
     const accountLabel = (profileResult?.handle || profileResult?.name || 'Profile').replace(/^@/, '')
-    let customAlbumName = `${accountLabel}_Media`
-    if (asZip) {
-      const promptResult = window.prompt(
-        'Tên file quá dài có thể gây lỗi nén ZIP. Nhập tên file ZIP bạn muốn (để trống sẽ dùng tên mặc định):',
-        customAlbumName
-      )
-      if (promptResult === null) {
-        // Người dùng ấn Cancel
-        return
-      }
-      if (promptResult.trim() !== '') {
-        customAlbumName = promptResult.trim()
-      }
-    }
-
+    const plan = await confirmDownload(profileMediaList, { selected, asZip, albumName: `${accountLabel}_Media` })
+    if (!plan) return
+    const { items: itemsToDownload, albumName } = plan
     const targetDir = await pickTargetDir('Đã huỷ vì chưa chọn thư mục lưu')
     if (targetDir === null) return
 
-    // Số thứ tự "001_" đầu tên tệp theo đúng thứ tự trong danh sách của tài khoản
-    // (đánh số trước khi tách ảnh / video) để thư mục sắp theo tên là đúng thứ tự.
-    const prefixOf = new Map(
-      numberInOrder(itemsToDownload, startNumber, numberFiles).map((numbered, i) => [itemsToDownload[i], numbered.filePrefix])
-    )
     const videoItems = itemsToDownload.filter((it) => it.type === 'video')
     const imageItems = itemsToDownload.filter((it) => it.type === 'image' || it.type === 'gif')
 
-    const albumName = customAlbumName
     const taskId = createTaskId()
     startTask(taskId, {
       title: `${asZip ? 'Nén ZIP' : 'Tải'}: ${itemsToDownload.length} tệp`,
@@ -642,7 +606,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
 
         const zipPayload = imageItems.map((it) => ({
           url: it.url,
-          filename: `${prefixOf.get(it) || ''}${safeMediaTitle(it)}`,
+          filename: it.filePrefix + safeMediaTitle(it),
           referer: profileResult?.url,
         }))
 
@@ -721,7 +685,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
 
         const imgPayload = imageItems.map((it) => ({
           url: it.url,
-          filename: `${prefixOf.get(it) || ''}${safeMediaTitle(it, 'image')}`,
+          filename: it.filePrefix + safeMediaTitle(it, 'image'),
           referer: profileResult?.url,
         }))
 
@@ -843,7 +807,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
                 videoFormat: videoContainer !== 'auto' ? videoContainer : undefined,
                 taskId: vidTaskId,
                 platform: profileResult?.platform || item.platform,
-                filePrefix: prefixOf.get(item) || '',
+                filePrefix: item.filePrefix,
               })
               if (!res?.success) throw new Error(res?.message || `Không tải được video thứ ${index + 1}`)
               videoResults[index] = res
@@ -1135,7 +1099,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
                 setAccountInput(val)
                 if (!val.trim()) {
                   setProfileResult(null)
-                  setSelectedBatchIds({})
+                  replaceSelection()
                   clearFinishedTasks()
                   setStatusText('')
                 }
@@ -1315,7 +1279,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
                 <button
                   type="button"
                   className="minimal-small-btn"
-                  onClick={handleToggleSelectAllProfile}
+                  onClick={() => toggleGroup(profileMediaList)}
                 >
                   {selectedProfileCount === profileMediaList.length ? 'Bỏ chọn' : 'Chọn tất cả'}
                 </button>
@@ -1323,13 +1287,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
                   <button
                     type="button"
                     className="minimal-small-btn"
-                    onClick={() => {
-                      const batch = {}
-                      profileMediaList.slice(0, 10).forEach((it) => {
-                        batch[it.id] = true
-                      })
-                      setSelectedBatchIds(batch)
-                    }}
+                    onClick={() => replaceSelection(profileMediaList.slice(0, 10))}
                     title="Chọn nhanh 10 tệp đầu tiên"
                   >
                     10 đầu
@@ -1339,13 +1297,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
                   <button
                     type="button"
                     className="minimal-small-btn"
-                    onClick={() => {
-                      const batch = {}
-                      profileMediaList.slice(0, 20).forEach((it) => {
-                        batch[it.id] = true
-                      })
-                      setSelectedBatchIds(batch)
-                    }}
+                    onClick={() => replaceSelection(profileMediaList.slice(0, 20))}
                     title="Chọn nhanh 20 tệp đầu tiên"
                   >
                     20 đầu
@@ -1377,7 +1329,10 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
                 <button
                   type="button"
                   className="icon-close-small"
-                  onClick={() => setProfileResult(null)}
+                  onClick={() => {
+                    setProfileResult(null)
+                    replaceSelection()
+                  }}
                   title="Đóng kết quả"
                 >
                   <IconClose className="w-3.5 h-3.5" />
@@ -1389,9 +1344,9 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
             <ProfileGrid
               key={resultSeq}
               items={profileMediaList}
-              selectedIds={selectedBatchIds}
+              positions={positions}
               busyItemKey={busyItemKey}
-              onToggle={handleToggleItem}
+              onToggle={toggle}
               onDownload={handleDownloadItem}
             />
           </div>
