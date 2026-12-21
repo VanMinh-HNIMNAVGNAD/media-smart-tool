@@ -4,14 +4,15 @@ Kiểm thử các thay đổi chính sách / kỹ thuật của nền tảng (cu
 
   1. Reddit chặn hẳn khách gọi API .json ("blocked by network security"); nhà mạng /
      router còn có thể chặn DNS www.reddit.com (trỏ về 127.0.0.1).
-  2. Instagram: gallery-dl nhớ kết quả tra tài khoản vĩnh viễn — bản ghi cũ thiếu
+  2. Quét tài khoản theo loại media, nhóm album và khoảng bài đăng.
+     Instagram: gallery-dl nhớ kết quả tra tài khoản vĩnh viễn — bản ghi cũ thiếu
      "username" làm MỌI lượt quét báo "Requested user could not be found"; truy vấn mục
      Bài viết thiếu biến bắt buộc mới (mục Reels vẫn chạy); khách không còn xem được
      danh sách bài; API web_profile_info trả 429 (Story Instagram).
   3. Facebook: dữ liệu video không còn nằm trong HTML ("Cannot parse data") — khi đã
      đăng nhập thì không được báo "cần đăng nhập". Từ 24/10 (yt-dlp #17906) yt-dlp chỉ
      đọc được khi giả dạng Firefox (`--impersonate firefox`, cần curl_cffi) — mục 7.
-  4. Threads chuyển sang threads.com; Bilibili có đường dẫn /en/video/.
+  4. Threads chuyển sang threads.com, tách bài chính khỏi trả lời và nhận diện bài đã xoá.
   5. Firefox 142+ lưu hạn cookie bằng mili-giây (Chromium chạy ngầm từ chối cả lô).
   6. Avatar / ảnh bìa trang cá nhân không bao giờ là "ảnh trong bài".
 
@@ -37,12 +38,15 @@ import core.dispatcher
 from core.cookies import browser_cookies
 from core.cookies.browser_cookies import BrowserCookieExporter, expiry_seconds
 from core.dispatcher import MediaDispatcher
+from core.extractors import page_media, stream_sniffer
 from core.extractors.gallery import GalleryDlExtractor, InstagramApiChanged, PlatformBlocked
-from core.extractors.page_media import _decor_or_junk, load_cookie_jar
+from core.extractors.page_media import (
+    NoPostMediaError, PageMediaExtractor, PostGoneError, _decor_or_junk, load_cookie_jar, post_redirected_home,
+)
 from core.extractors.story import StoryExtractor
 from core.extractors.stream_sniffer import PlaywrightStreamSniffer
 from core.extractors.web_scraper import WebScraperExtractor
-from core.extractors.ytdlp import ImpersonationUnavailable, YtDlpExtractor, impersonation_target_for
+from core.extractors.ytdlp import ImpersonationUnavailable, PlaylistUrlError, YtDlpExtractor, impersonation_target_for
 from core.models import CrawlMediaItem, MediaImage, MediaMetadata, ProfileCrawlResult
 from core.resolver import url_resolver
 from core.resolver.url_resolver import UrlResolver, dns_blocked_host
@@ -267,6 +271,174 @@ def test_photos_only_crawl_does_not_pretend_reels_are_photos(monkeypatch):
     assert calls == [posts]
 
 
+@pytest.mark.parametrize("profile", [
+    "https://www.instagram.com/natgeo/photos/?igsh=abc",
+    "https://www.instagram.com/natgeo/#posts",
+    "@natgeo",
+])
+def test_instagram_images_use_posts_even_for_a_photos_link(monkeypatch, profile):
+    result = ProfileCrawlResult(platform="instagram", media=[CrawlMediaItem(id=1, type="image")])
+    d, calls = _crawl_dispatcher(monkeypatch, {IG_POSTS: result})
+    assert d.crawl_profile(profile, platform_hint="instagram", media_type="image") is result
+    assert calls == [IG_POSTS]
+
+
+def test_instagram_photos_link_keeps_an_implicit_image_filter(tmp_path):
+    d = MediaDispatcher()
+    d.gallery = _fake_gallery_dl(tmp_path, json.dumps([
+        [3, "https://cdn.example/reel.mp4", {}], [3, "https://cdn.example/image.jpg", {}],
+    ]))
+    result = d.crawl_profile("https://www.instagram.com/natgeo/photos/", browser="none")
+    assert result.url == IG_POSTS
+    assert [m.type for m in result.media] == ["image"]
+
+
+def test_facebook_username_honours_the_video_filter(monkeypatch):
+    url = "https://www.facebook.com/natgeo/videos"
+    result = ProfileCrawlResult(platform="facebook", media=[CrawlMediaItem(id=1, type="video")])
+    d, calls = _crawl_dispatcher(monkeypatch, {url: result})
+    monkeypatch.setattr(d.ytdlp, "extract_playlist", lambda *a, **k: pytest.fail("đã lấy được video"))
+    assert d.crawl_profile("@natgeo", platform_hint="facebook", media_type="video") is result
+    assert calls == [url]
+
+
+@pytest.mark.parametrize(("url", "name"), [
+    ("https://WWW.YOUTUBE.COM/@natgeo", "YouTube"),
+    ("https://www.tiktok.com/@natgeo", "TikTok"),
+    ("https://soundcloud.com/natgeo", "SoundCloud"),
+    ("https://www.twitch.tv/natgeo", "Twitch"),
+])
+def test_video_profiles_reject_image_filter_before_crawling(monkeypatch, url, name):
+    d, calls = _crawl_dispatcher(monkeypatch, {})
+    monkeypatch.setattr(d.ytdlp, "extract_playlist", lambda *a, **k: pytest.fail("không lấy video"))
+    with pytest.raises(RuntimeError, match=f"{name}.*không có mục ảnh riêng"):
+        d.crawl_profile(url, media_type="image")
+    assert not calls
+
+
+def test_profile_filter_uses_the_host_not_a_link_in_the_query(monkeypatch):
+    url = "https://www.artstation.com/artist?ref=https://youtube.com/channel/12"
+    result = ProfileCrawlResult(platform="artstation", media=[CrawlMediaItem(id=1, type="image")])
+    d, calls = _crawl_dispatcher(monkeypatch, {url: result})
+    assert d.crawl_profile(url, media_type="image") is result
+    assert calls == [url]
+
+
+def test_facebook_image_crawl_does_not_fall_back_to_video_playlist(monkeypatch):
+    url = "https://www.facebook.com/natgeo/photos"
+    d, calls = _crawl_dispatcher(monkeypatch, {url: RuntimeError("Không đọc được ảnh")})
+    monkeypatch.setattr(d.ytdlp, "extract_playlist", lambda *a, **k: pytest.fail("không lấy video"))
+    with pytest.raises(RuntimeError, match="Không đọc được ảnh"):
+        d.crawl_profile(url, media_type="image")
+    assert calls == [url]
+
+
+@pytest.mark.parametrize(("kind", "first", "second"), [
+    ("image", "mp4", "jpg"), ("video", "jpg", "mp4"),
+])
+def test_type_filter_expands_mixed_posts_before_counting_the_range(monkeypatch, kind, first, second):
+    ext = GalleryDlExtractor()
+    monkeypatch.setattr(ext, "is_available", lambda: True)
+    calls = []
+
+    def entry(code, suffix, num=1, count=1):
+        return [3, f"https://cdn.example/{code}-{num}.{suffix}", {
+            "category": "instagram", "post_shortcode": code, "num": num, "count": count,
+        }]
+
+    cover = entry("mixed", first, count=2)
+    entries = [entry("skip", first), entry("one", second), cover, entry("three", second)]
+
+    def crawl(url, browser, last_post, timeout):
+        assert last_post > 2
+        return entries, 0, "", False
+
+    def expand(url, browser):
+        calls.append(url)
+        return [cover, entry("mixed", second, num=2, count=2)]
+
+    monkeypatch.setattr(ext, "_crawl_entries", crawl)
+    monkeypatch.setattr(ext, "_fetch_post_entries", expand)
+    result = ext.crawl_profile(IG_POSTS, media_type=kind, range_start=2, range_end=2, browser="none")
+    assert [(m.post_id, m.type, m.index_in_post, m.total_in_post) for m in result.media] == [
+        ("mixed", kind, 2, 2),
+    ]
+    assert calls == ["https://www.instagram.com/p/mixed/"]
+
+
+def test_range_reserves_expansion_budget_for_the_requested_albums(monkeypatch):
+    ext = GalleryDlExtractor()
+    monkeypatch.setattr(ext, "is_available", lambda: True)
+    monkeypatch.setattr(ext, "_MAX_EXPAND_POSTS", 1)
+    covers = [[3, f"https://cdn.example/{n}.jpg", {
+        "category": "instagram", "post_shortcode": str(n), "count": 2,
+    }] for n in (1, 2, 3)]
+    monkeypatch.setattr(ext, "_crawl_entries", lambda *a: (covers, 0, "", False))
+    calls = []
+
+    def expand(url, browser):
+        calls.append(url)
+        return [covers[1], [3, "https://cdn.example/second.jpg", covers[1][2]]]
+
+    monkeypatch.setattr(ext, "_fetch_post_entries", expand)
+    result = ext.crawl_profile(IG_POSTS, media_type="image", range_start=2, range_end=2, browser="none")
+    assert calls == ["https://www.instagram.com/p/2/"]
+    assert [m.url for m in result.media] == ["https://cdn.example/2.jpg", "https://cdn.example/second.jpg"]
+
+
+@pytest.mark.parametrize(("url", "meta"), [
+    ("https://cdn.example/clip", {"is_video": True}),
+    ("https://cdn.example/stream.mpd", {}),
+    ("https://cdn.example/clip.mkv", {}),
+    ("ytdl:https://example.org/video/123", {}),
+])
+def test_gallery_and_profile_agree_about_video_type(tmp_path, url, meta):
+    ext = _fake_gallery_dl(tmp_path, json.dumps([[3, url, meta]]))
+    profile = "https://www.artstation.com/artist"
+    assert ext.extract_gallery(profile, browser="none").type == "video"
+    result = ext.crawl_profile(profile, media_type="video", browser="none")
+    assert [(m.type, m.url, m.thumb) for m in result.media] == [
+        ("video", url.removeprefix("ytdl:"), None),
+    ]
+    assert not ext.crawl_profile(profile, media_type="image", browser="none").media
+
+
+def test_no_matching_posts_does_not_report_an_instagram_login_error(tmp_path):
+    d = MediaDispatcher()
+    d.gallery = _fake_gallery_dl(tmp_path, json.dumps([[3, "https://cdn.example/clip.mp4", {}]]))
+    with pytest.raises(RuntimeError, match="Không tìm thấy ảnh") as error:
+        d.crawl_profile(IG_POSTS, media_type="image", browser="none")
+    assert "đăng nhập" not in str(error.value)
+
+
+@pytest.mark.parametrize(("meta", "start", "post_id", "post_url"), [
+    ({"category": "pixiv", "id": 123}, 0, "123", "https://www.pixiv.net/artworks/123"),
+    ({"category": "weibo", "status": {"id": 456}}, 1, "456", "https://weibo.com/detail/456"),
+    ({"category": "artstation", "id": 789, "hash_id": "AbCd"}, 1, "789", "https://www.artstation.com/artwork/AbCd"),
+])
+def test_multi_image_posts_keep_one_id_and_one_based_positions(tmp_path, meta, start, post_id, post_url):
+    entries = [[3, f"https://cdn.example/{n}.jpg", {**meta, "num": n}] for n in range(start, start + 3)]
+    ext = _fake_gallery_dl(tmp_path, json.dumps(entries))
+    result = ext.crawl_profile("https://example.org/artist", limit=1, browser="none")
+    assert [(m.post_id, m.post_url, m.index_in_post, m.total_in_post) for m in result.media] == [
+        (post_id, post_url, n, 3) for n in (1, 2, 3)
+    ]
+
+
+def test_weibo_detects_a_post_cut_off_by_the_file_limit():
+    entry = [3, "https://cdn.example/1.jpg", {"category": "weibo", "status": {"id": 456, "count": 3}, "num": 1}]
+    assert GalleryDlExtractor._is_incomplete_post([entry])
+
+
+def test_artstation_permalink_groups_files_without_a_project_code():
+    url = "https://www.artstation.com/artwork/AbCd"
+    entries = [[3, f"https://cdn.example/{n}.jpg", {
+        "category": "artstation", "permalink": url, "asset": {"id": n},
+    }] for n in (1, 2)]
+    groups = GalleryDlExtractor()._group_by_post(entries)
+    assert [(g["url"], len(g["entries"])) for g in groups] == [(url, 2)]
+
+
 def test_story_user_id_is_read_from_the_profile_page_first(monkeypatch):
     s = StoryExtractor()
     seen = []
@@ -356,6 +528,177 @@ def test_threads_com_is_recognised_everywhere(browsers):
     with open(os.path.join(cookies_dir, "threads.txt"), "w", encoding="utf-8") as fh:
         fh.write("# Netscape HTTP Cookie File\n.threads.com\tTRUE\t/\tTRUE\t0\tsessionid\tt\n")
     assert browser_cookies._find_manual_cookie_file("www.threads.com")
+
+
+THREADS_POST = "https://www.threads.net/@nasa/post/ABC"
+THREADS_HOME = "https://www.threads.com/?error=invalid_post"
+
+
+@pytest.mark.parametrize(("target", "destination", "gone"), [
+    (THREADS_POST, THREADS_HOME, True),
+    (THREADS_POST, "https://www.threads.com/@nasa/post/ABC", False),
+    ("https://blog.example.com/post/1", "https://www.example.com/", True),
+    ("https://example.com/post/1", "https://example.org/", False),
+    ("https://first.co.uk/post/1", "https://second.co.uk/", False),
+    ("https://example.com/post/1", "https://example.com/?p=1", False),
+    ("https://example.com/post/1", "https://example.com/#/post/1", False),
+    ("https://example.com/", "https://example.com/", False),
+])
+def test_only_a_redirect_to_the_same_sites_home_means_gone(target, destination, gone):
+    assert post_redirected_home(target, destination) is gone
+
+
+@pytest.mark.parametrize("status", [404, 410])
+def test_error_page_images_are_not_post_media(monkeypatch, status):
+    monkeypatch.setattr(page_media, "fetch_page", lambda url, browser: (
+        url, status, "text/html", '<img src="/recommendation.jpg">', None,
+    ))
+    with pytest.raises(PostGoneError, match=f"HTTP {status}"):
+        PageMediaExtractor().extract(THREADS_POST, browser="none")
+
+
+@pytest.mark.parametrize("browser_status", [200, 404])
+def test_browser_can_confirm_or_recover_from_a_static_404(monkeypatch, browser_status):
+    monkeypatch.setattr(page_media, "fetch_page", lambda url, browser: (
+        url, 404, "text/html", '<video src="/recommendation.mp4"></video>', None,
+    ))
+    sniffer = PlaywrightStreamSniffer()
+    monkeypatch.setattr(sniffer, "is_available", lambda: True)
+    monkeypatch.setattr(sniffer, "collect_page_media", lambda url, browser: {
+        "status": browser_status, "dom": {"url": url, "items": [{"kind": "img", "src": "/photo.jpg"}]},
+    })
+    extractor = PageMediaExtractor(sniffer)
+    if browser_status == 404:
+        with pytest.raises(PostGoneError, match="HTTP 404"):
+            extractor.extract(THREADS_POST, browser="none")
+    else:
+        result = extractor.extract(THREADS_POST, browser="none")
+        assert [i.url for i in result.images] == ["https://www.threads.net/photo.jpg"]
+
+
+def test_redirect_to_a_direct_file_at_the_root_is_not_a_deleted_post(monkeypatch):
+    monkeypatch.setattr(page_media, "fetch_page", lambda url, browser: (
+        "https://cdn.example.org/?token=123", 200, "image/jpeg", None, "image",
+    ))
+    result = PageMediaExtractor().extract("https://example.org/download/1", browser="none")
+    assert result.images[0].url == "https://cdn.example.org/?token=123"
+
+
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_deleted_threads_post_never_falls_back_to_home_feed(monkeypatch, dynamic):
+    d = _video_dispatcher(monkeypatch, "Unsupported URL")
+    monkeypatch.setattr(d.web_scraper, "extract", lambda *a, **kw: pytest.fail("không đọc trang chủ"))
+    monkeypatch.setattr(page_media, "fetch_page", lambda url, browser: (
+        url if dynamic else THREADS_HOME, 200, "text/html", "<script></script>", None,
+    ))
+    monkeypatch.setattr(d.sniffer, "is_available", lambda: True)
+
+    def collect(url, browser):
+        assert dynamic
+        return {"dom": {"url": THREADS_HOME, "items": [{"kind": "img", "src": "/feed.jpg"}]}}
+
+    monkeypatch.setattr(d.sniffer, "collect_page_media", collect)
+    with pytest.raises(PostGoneError, match="đã bị xoá"):
+        d.extract(THREADS_POST, browser="none")
+
+
+@pytest.mark.parametrize("playlist", [False, True])
+def test_generic_extraction_never_keeps_a_homepage_video(monkeypatch, playlist):
+    d = _video_dispatcher(monkeypatch, "Unsupported URL")
+
+    def video(url, **kwargs):
+        if playlist:
+            raise PlaylistUrlError("playlist", entry_urls=["https://player.example.net/watch/1"])
+        return MediaMetadata(id="1", platform="generic", extractor_key="Generic")
+
+    monkeypatch.setattr(d.ytdlp, "extract_metadata", video)
+    monkeypatch.setattr(d.gallery, "extract_gallery", lambda *a, **kw: pytest.fail("không thử lại album"))
+    monkeypatch.setattr(page_media, "fetch_page", lambda url, browser: (
+        "https://example.org/", 200, "text/html", '<video src="/feed.mp4"></video>', None,
+    ))
+    with pytest.raises(PostGoneError):
+        d.extract("https://example.org/post/123", browser="none")
+
+
+THREADS_BODY = """
+    <a href="/@NASA"><img src="/author.jpg"></a>
+    <a href="/@nasa/post/ABC/media"><img src="/moon.jpg"></a>
+    <video src="/moon.mp4" preload="none"></video>
+    <a href="/@other/post/XYZ/media"><img src="/quote.jpg"></a>
+    <a href="/@other"><img src="/other.jpg"></a>
+    <a href="/@other/post/XYZ/media"><img src="/reply.jpg"></a>
+    <video src="/reply.mp4" preload="none"></video>
+"""
+
+
+def test_threads_static_page_keeps_the_main_post_only(monkeypatch):
+    monkeypatch.setattr(page_media, "fetch_page", lambda url, browser: (
+        url, 200, "text/html", THREADS_BODY, None,
+    ))
+    result = PageMediaExtractor().extract(THREADS_POST, browser="none")
+    assert [i.url.rsplit("/", 1)[-1] for i in result.images] == ["moon.jpg", "moon.mp4"]
+
+
+def test_threads_without_an_avatar_uses_links_to_the_requested_post():
+    items = [
+        {"kind": "img", "src": "/moon.jpg", "link": "/@nasa/post/ABC/media"},
+        {"kind": "img", "src": "/reply.jpg", "link": "/@other/post/XYZ/media"},
+    ]
+    raw = {"dom": {"items": items}}
+    assert page_media.threads_main_post_only(raw, THREADS_POST)["dom"]["items"] == items[:1]
+    assert page_media.threads_main_post_only(raw, "https://notthreads.com/@nasa/post/ABC") is raw
+    assert raw["dom"]["items"] == items
+
+
+@pytest.mark.parametrize("author", ['<a href="/@nasa"><img src="/author.jpg"></a>', ""])
+def test_text_only_threads_post_never_returns_a_reply(monkeypatch, author):
+    body = author + '<p>Moon</p><a href="/@other/post/XYZ/media"><img src="/reply.jpg"></a>'
+    d = _video_dispatcher(monkeypatch, "Unsupported URL")
+    monkeypatch.setattr(d.web_scraper, "extract", lambda *a, **k: pytest.fail("không quét lại phần trả lời"))
+    monkeypatch.setattr(d.sniffer, "is_available", lambda: False)
+    monkeypatch.setattr(page_media, "fetch_page", lambda url, browser: (url, 200, "text/html", body, None))
+    with pytest.raises(NoPostMediaError):
+        d.extract(THREADS_POST, browser="none")
+
+
+def test_threads_rendered_post_does_not_reimport_replies(monkeypatch):
+    d = _video_dispatcher(monkeypatch, "Unsupported URL")
+    monkeypatch.setattr(page_media, "fetch_page", lambda url, browser: (
+        url, 200, "text/html", '<script></script><video src="/reply.mp4"></video>', None,
+    ))
+    monkeypatch.setattr(d.sniffer, "is_available", lambda: True)
+    monkeypatch.setattr(d.sniffer, "collect_page_media", lambda url, browser: {
+        "dom": {"url": url, "items": [
+            {"kind": "img", "link": "/@nasa"},
+            {"kind": "img", "src": "/moon.jpg", "link": "/@nasa/post/ABC/media"},
+            {"kind": "img", "link": "/@other"},
+            {"kind": "iframe", "src": "https://player.example.org/reply"},
+        ]},
+        "frames": [{"url": "https://player.example.org/reply", "items": [{"kind": "video", "src": "/clip.mp4"}]}],
+        "network": [{"url": "https://cdn.example/reply.mp4"}],
+    })
+    result = d.extract(THREADS_POST, browser="none")
+    assert [i.url for i in result.images] == ["https://www.threads.net/moon.jpg"]
+
+
+def test_threads_chromium_keeps_the_video_before_the_next_avatar():
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as pw:
+        if not os.path.exists(pw.chromium.executable_path):
+            pytest.skip("cần Chromium")
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.route("**/*", lambda route: route.fulfill(body=THREADS_BODY, content_type="text/html")
+                       if route.request.is_navigation_request() else route.abort())
+            page.goto(THREADS_POST)
+            dom = page.evaluate(stream_sniffer._COLLECT_PAGE_MEDIA_JS, {
+                "max": 100, "chromeWords": [], "mainTokens": [], "articleItemtypes": [], "imgAttrs": ["src"],
+            })
+        finally:
+            browser.close()
+    raw = page_media.threads_main_post_only({"dom": dom}, THREADS_POST)
+    assert [item["src"].rsplit("/", 1)[-1] for item in raw["dom"]["items"]] == ["moon.jpg", "moon.mp4"]
 
 
 # ─────────────────────────────────────────────────────────────────────────────

@@ -14,6 +14,7 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional, List, Dict, Any, Tuple
 from .base import BaseExtractor
+from .media_probe import MANIFEST_EXTS, VIDEO_FILE_EXTS
 from .ytdlp import YtDlpExtractor
 from ..cancellation import (
     RequestTimedOut,
@@ -94,7 +95,7 @@ class GalleryDlExtractor(BaseExtractor):
     _EXPAND_BUDGET_SEC = float(os.environ.get("CRWL_EXPAND_BUDGET_SEC", "120"))
     _EXPAND_POST_TIMEOUT = int(os.environ.get("CRWL_EXPAND_POST_TIMEOUT", "30"))
     # Số bài lấy dư (tối đa) khi lọc theo loại media
-    _TYPE_FILTER_HEADROOM = int(os.environ.get("CRWL_TYPE_FILTER_HEADROOM", "50"))
+    _TYPE_FILTER_HEADROOM = max(0, int(os.environ.get("CRWL_TYPE_FILTER_HEADROOM", "50")))
 
     # Khoá nhận diện bài đăng, theo thứ tự ưu tiên (đủ dùng cho instagram,
     # twitter/X, bluesky, facebook, reddit, pinterest, threads, tumblr...).
@@ -218,7 +219,8 @@ class GalleryDlExtractor(BaseExtractor):
         # Lọc "chỉ ảnh"/"chỉ video" bỏ bớt bài sau khi quét: lấy dư bài để vẫn đủ số bài
         # đúng loại người dùng yêu cầu (vd. tài khoản Instagram xen kẽ reel và ảnh).
         fetch_last = last_post
-        if last_post > 0 and media_type in ("image", "video") and not x_timelines:
+        filtering = media_type in ("image", "video")
+        if last_post > 0 and filtering and not x_timelines:
             fetch_last = last_post + min(last_post, self._TYPE_FILTER_HEADROOM)
         if x_timelines:
             raw_entries, code, stderr, timed_out = self._crawl_x_media(
@@ -266,26 +268,56 @@ class GalleryDlExtractor(BaseExtractor):
                 total_count=0,
             )
 
-        # Gom tệp theo bài đăng → cắt đúng số bài người dùng yêu cầu → bung
-        # những bài còn thiếu tệp. Nhờ vậy mỗi bài đăng giữ được ĐỦ ảnh/video
-        # thay vì chỉ một ảnh đại diện.
+        # Giới hạn và khoảng đều tính theo bài đăng có media đúng loại.
         groups = self._group_by_post(raw_entries)
         if x_timelines and len(x_timelines) > 1:
             # Ghép hai timeline ảnh + video lại theo thời gian: ID tweet (snowflake)
             # tăng dần theo thời điểm đăng, mới nhất lên đầu như trên trang Media.
             groups.sort(key=self._tweet_order, reverse=True)
-        if media_type in ("image", "video"):
-            groups = [g for g in groups if any(
-                self._entry_is_video(e) == (media_type == "video") for e in g["entries"]
-            )]
+        if filtering:
+            groups = self._matching_posts(groups, media_type, first_post, last_post, browser)
         if last_post > 0:
             groups = groups[first_post - 1:last_post]
-        groups = self._expand_incomplete_posts(groups, browser)
+        if not filtering:
+            groups = self._expand_incomplete_posts(groups, browser)
 
         result = self._parse_crawl_result(groups, raw_entries, profile_url, media_type)
+        if not result.media and filtering:
+            # Đã lấy được dữ liệu nên không được quy kết cho cookie hoặc API.
+            kind = "ảnh" if media_type == "image" else "video"
+            result.notice = f'Không tìm thấy {kind} trong phạm vi đã quét. Hãy đổi khoảng bài hoặc chọn "Tất cả".'
         if timed_out:
             result.stats = f"{result.stats} (dừng sớm vì hết thời gian)"
         return result
+
+    def _matching_posts(
+        self, groups: List[Dict[str, Any]], media_type: str, first_post: int, last_post: int,
+        browser: Optional[str],
+    ) -> List[Dict[str, Any]]:
+        """Bìa album có thể khác loại với phần còn lại. Bung bài thiếu trước khi đếm."""
+        want_video = media_type == "video"
+
+        def matches(group: Dict[str, Any]) -> bool:
+            return any(self._entry_is_video(e) == want_video for e in group["entries"])
+
+        # Một bài trước khoảng đã chọn mà bìa đúng loại thì chỉ cần đếm, không
+        # cần bung. Với bìa khác loại phải xem phần còn lại để biết có tính bài đó.
+        candidates = []
+        to_expand = []
+        confirmed = 0
+        for group in groups:
+            visible = matches(group)
+            if not visible and not (group["url"] and self._is_incomplete_post(group["entries"])):
+                continue
+            candidates.append(group)
+            if not visible or len(candidates) >= first_post:
+                to_expand.append(group)
+            if visible:
+                confirmed += 1
+                if last_post and confirmed >= last_post:
+                    break
+        self._expand_incomplete_posts(to_expand, browser)  # cập nhật từng nhóm tại chỗ
+        return [group for group in candidates if matches(group)]
 
     def _crawl_entries(
         self,
@@ -633,6 +665,7 @@ class GalleryDlExtractor(BaseExtractor):
 
         - Pixiv: tác phẩm nhiều trang, ID tác phẩm ở `id` (trang đánh số từ 0).
         - Weibo: bài tới 9+ ảnh, ID bài nằm trong `status.id`.
+        - ArtStation: ID dự án ở `id`, mã trên URL ở `hash_id` (khác `asset.id`).
         """
         if not isinstance(meta, dict):
             return None
@@ -647,6 +680,10 @@ class GalleryDlExtractor(BaseExtractor):
             status_id = status.get("id")
             if isinstance(status_id, (str, int)) and str(status_id).strip():
                 return str(status_id), f"https://weibo.com/detail/{status_id}"
+        if category == "artstation":
+            code = meta.get("hash_id")
+            if isinstance(code, str) and re.fullmatch(r"[\w-]+", code):
+                return str(meta.get("id") or code), f"https://www.artstation.com/artwork/{code}"
         return None
 
     @classmethod
@@ -751,9 +788,12 @@ class GalleryDlExtractor(BaseExtractor):
         declared = 0
         for entry in entries:
             meta = entry[2] if len(entry) > 2 and isinstance(entry[2], dict) else {}
-            for field in ("count", "num"):
+            counts = [meta.get("count"), meta.get("num")]
+            if meta.get("category") == "weibo" and isinstance(meta.get("status"), dict):
+                counts.append(meta["status"].get("count"))
+            for value in counts:
                 try:
-                    declared = max(declared, int(meta.get(field) or 0))
+                    declared = max(declared, int(value or 0))
                 except (TypeError, ValueError):
                     continue
         return declared
@@ -923,8 +963,9 @@ class GalleryDlExtractor(BaseExtractor):
                     reddit_fb = reddit_video.get("fallback_url") if isinstance(reddit_video, dict) else None
                     media_url = reddit_fb or self._strip_ytdl_prefix(media_url)
 
-                ext = self._display_ext(meta.get("extension") or meta.get("ext") or self._extract_ext(media_url) or "jpg", media_url)
-                is_video = ext in ("mp4", "webm", "mov", "m4v", "m3u8", "ts") or bool(meta.get("video_url")) or bool(meta.get("is_video"))
+                is_video = self._entry_is_video(item)
+                ext = self._display_ext(meta.get("extension") or meta.get("ext") or self._extract_ext(media_url)
+                                        or ("mp4" if is_video else "jpg"), media_url)
                 is_gif = ext == "gif"
                 item_type = "video" if is_video else ("gif" if is_gif else "image")
 
@@ -1002,15 +1043,18 @@ class GalleryDlExtractor(BaseExtractor):
             images=images,
         )
 
+    _VIDEO_EXTS = VIDEO_FILE_EXTS | MANIFEST_EXTS | {"ts"}
+
     @classmethod
     def _entry_is_video(cls, item: Any) -> bool:
-        """Entry code-3 của gallery-dl là video? (cùng quy tắc với bộ lọc "Video"/"Ảnh")."""
+        """Dùng cùng tiêu chí cho bài lẻ, lọc bài và lọc tệp của tài khoản."""
         if not (isinstance(item, list) and len(item) >= 2):
             return False
         meta = item[2] if len(item) > 2 and isinstance(item[2], dict) else {}
-        media_url = cls._strip_ytdl_prefix(meta.get("video_url") or item[1])
-        ext = cls._display_ext(meta.get("extension") or meta.get("ext") or cls._extract_ext(media_url) or "", media_url)
-        return ext in ("mp4", "webm", "mov", "m4v", "m3u8", "ts") or bool(meta.get("video_url"))
+        if meta.get("video_url") or meta.get("is_video") or str(item[1]).startswith("ytdl:"):
+            return True
+        ext = meta.get("extension") or meta.get("ext") or cls._extract_ext(item[1])
+        return str(ext).lower() in cls._VIDEO_EXTS
 
     def _parse_crawl_result(
         self,
@@ -1077,7 +1121,11 @@ class GalleryDlExtractor(BaseExtractor):
                 size_str = self.format_bytes(meta["filesize"]) if meta.get("filesize") else None
 
                 try:
-                    num_in_post = int(meta.get("num") or position)
+                    if meta.get("category") == "pixiv" and meta.get("num") is not None:
+                        # Pixiv đánh số trang từ 0, giao diện hiển thị từ 1.
+                        num_in_post = int(meta["num"]) + 1
+                    else:
+                        num_in_post = int(meta.get("num") or position)
                 except (TypeError, ValueError):
                     num_in_post = position
 

@@ -766,8 +766,11 @@ class PlaywrightStreamSniffer(BaseExtractor):
                     network.append({"url": url, "ctype": ctype, "length": length})
 
             page.on("response", on_response)
+            status = None
             try:
-                page.goto(page_url, timeout=self.PLAYWRIGHT_TIMEOUT, wait_until="domcontentloaded")
+                response = page.goto(page_url, timeout=self.PLAYWRIGHT_TIMEOUT, wait_until="domcontentloaded")
+                if response is not None:
+                    status = response.status
             except Exception as nav_err:
                 self.warn(f"[Sniffer] Lỗi mở trang: {nav_err}")
             if should_stop():
@@ -807,7 +810,7 @@ class PlaywrightStreamSniffer(BaseExtractor):
                     frames.append({"url": frame.url, "items": frame.evaluate(_COLLECT_FRAME_VIDEOS_JS)})
                 except Exception:
                     continue
-            return {"dom": dom, "frames": frames, "network": network, "error": None}
+            return {"dom": dom, "frames": frames, "network": network, "status": status, "error": None}
         finally:
             try:
                 context.close()
@@ -1032,9 +1035,31 @@ _COLLECT_PAGE_MEDIA_JS = """(opts) => {
     }
     return r;
   };
-  for (const img of Array.from(document.images).slice(0, MAX)) {
+  // Đọc xen kẽ theo DOM. Trên Threads, avatar của bài trả lời đánh dấu
+  // điểm kết thúc bài chính, kể cả khi bài chính chứa cả ảnh và video.
+  let videos = 0, frames = 0;
+  for (const el of document.querySelectorAll('img,video,iframe')) {
+    if (items.length >= MAX) break;
+    if (el.tagName === 'IFRAME') {
+      if (++frames <= 200) push({ kind: 'iframe', src: el.src || el.getAttribute('data-src') || '', path: pathOf(el) });
+      continue;
+    }
+    const a = el.closest('a[href]');
+    if (el.tagName === 'VIDEO') {
+      if (++videos > 200) continue;
+      push({
+        kind: 'video',
+        src: el.currentSrc || el.getAttribute('src') || el.getAttribute('data-src') || '',
+        sources: Array.from(el.querySelectorAll('source')).slice(0, 10)
+          .map((s) => ({ src: s.src || s.getAttribute('data-src') || '', type: s.type || '' })),
+        poster: el.poster || el.getAttribute('data-poster') || '',
+        link: a ? a.href : '',
+        path: pathOf(el),
+      });
+      continue;
+    }
+    const img = el;
     const r = img.getBoundingClientRect();
-    const a = img.closest('a[href]');
     const pic = img.parentElement && img.parentElement.tagName === 'PICTURE' ? img.parentElement : null;
     push({
       kind: 'img',
@@ -1047,19 +1072,6 @@ _COLLECT_PAGE_MEDIA_JS = """(opts) => {
       rw: Math.round(r.width), rh: Math.round(r.height),
       path: pathOf(img),
     });
-  }
-  for (const v of Array.from(document.querySelectorAll('video')).slice(0, 200)) {
-    push({
-      kind: 'video',
-      src: v.currentSrc || v.getAttribute('src') || v.getAttribute('data-src') || '',
-      sources: Array.from(v.querySelectorAll('source')).slice(0, 10)
-        .map((s) => ({ src: s.src || s.getAttribute('data-src') || '', type: s.type || '' })),
-      poster: v.poster || v.getAttribute('data-poster') || '',
-      path: pathOf(v),
-    });
-  }
-  for (const f of Array.from(document.querySelectorAll('iframe')).slice(0, 200)) {
-    push({ kind: 'iframe', src: f.src || f.getAttribute('data-src') || '', path: pathOf(f) });
   }
   for (const a of Array.from(document.querySelectorAll('a[href]')).slice(0, 5000)) {
     if (items.length >= MAX) break;

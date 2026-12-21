@@ -501,19 +501,20 @@ class MediaDispatcher(BaseExtractor):
                     # Trước đây chỉ còn web_scraper: với trang mạng xã hội nó chỉ thấy ảnh
                     # og:image (thẻ chia sẻ) nên trả về một "album" 1 ảnh giả. Nay mở trang
                     # (kèm cookie đăng nhập) và lấy media trong chính bài viết.
+                    platform = self._platform_id(target_url)
                     try:
-                        res = self.page_media.extract(
-                            target_url, browser=browser, platform=self._platform_id(target_url)
-                        )
+                        res = self.page_media.extract(target_url, browser=browser, platform=platform)
                         return self._enhance_metadata(res, target_url)
                     except Exception as page_err:
                         # Trang chỉ cho khách xem bản thay thế (vd. ảnh mờ của bài X nhạy
                         # cảm): web_scraper bên dưới sẽ nhặt đúng ảnh đó (og:image) và báo
                         # "thành công" một album giả.
-                        if self._is_login_wall_error(page_err):
+                        if self._is_login_wall_error(page_err) or isinstance(page_err, PostGoneError):
                             raise
-                        if isinstance(page_err, PostGoneError):
-                            raise RuntimeError(str(page_err)) from page_err
+                        # Bộ đọc chung không phân biệt được bài Threads chỉ có chữ
+                        # với những tệp người khác đăng trong phần trả lời.
+                        if platform == "threads" and isinstance(page_err, NoPostMediaError):
+                            raise
                         self.warn(f"Không đọc được media của bài viết: {page_err}")
                     try:
                         res = self.web_scraper.extract(target_url)
@@ -535,6 +536,8 @@ class MediaDispatcher(BaseExtractor):
                 res = self.ytdlp.extract_metadata(target_url, browser=browser)
                 whole_post = self._whole_post_media(target_url, res, browser)
                 return self._enhance_metadata(whole_post or res, target_url)
+            except PostGoneError:
+                raise
             except PlaylistUrlError as pl_err:
                 # Trang nhiều video / playlist của site yt-dlp hỗ trợ: báo đúng thay vì để
                 # web_scraper/Playwright vớt đại một ảnh hay một luồng trên trang.
@@ -546,6 +549,8 @@ class MediaDispatcher(BaseExtractor):
                     try:
                         res = self.page_media.extract(target_url, browser=browser)
                         return self._enhance_metadata(res, target_url)
+                    except PostGoneError:
+                        raise
                     except Exception as page_err:
                         self.warn(f"Không đọc được media của bài viết: {page_err}")
                 raise
@@ -565,7 +570,7 @@ class MediaDispatcher(BaseExtractor):
                 # Đã mở trang bằng trình duyệt thật mà không thấy gì: dò mạng lần nữa
                 # cũng không ra thêm, chỉ tốn thêm 20-40 giây.
                 if page_err.dynamic_ran:
-                    raise RuntimeError(str(page_err))
+                    raise
                 self.warn(f"Không thấy media trong bài viết ({page_err}), thử Playwright stream sniffer...")
             except Exception as page_err:
                 if self._is_login_wall_error(page_err):
@@ -698,9 +703,9 @@ class MediaDispatcher(BaseExtractor):
             if clean_hint == "tiktok":
                 target_url = f"https://www.tiktok.com/@{username}"
             elif clean_hint == "instagram":
-                target_url = f"https://www.instagram.com/{username}/reels/" if media_type == "video" else f"https://www.instagram.com/{username}/posts/"
+                target_url = f"https://www.instagram.com/{username}/"
             elif clean_hint in ("facebook", "fb"):
-                target_url = f"https://www.facebook.com/{username}/photos"
+                target_url = f"https://www.facebook.com/{username}/"
             elif clean_hint == "pinterest":
                 target_url = f"https://www.pinterest.com/{username}/"
             elif clean_hint == "reddit":
@@ -722,16 +727,22 @@ class MediaDispatcher(BaseExtractor):
         # Chuẩn hóa URL Facebook / X / Instagram sang URL subpath bóc tách tối ưu
         target_url = self._normalize_facebook_url(target_url, media_type)
         target_url = self._normalize_x_url(target_url)
+        # "Tất cả" với link mục Ảnh chỉ gồm ảnh. Giữ bộ lọc khi đổi /photos/ sang /posts/.
+        if media_type == "all" and self._IG_PHOTOS_URL_RE.match(target_url):
+            media_type = "image"
         target_url = self._normalize_instagram_url(target_url, media_type)
 
         blocked = dns_blocked_host(target_url)
         if blocked:
             raise self._dns_blocked_error(blocked)
 
-        is_youtube = clean_hint == "youtube" or any(d in target_url for d in ("youtube.com", "youtu.be"))
-        is_tiktok = clean_hint == "tiktok" or "tiktok.com" in target_url
-        is_soundcloud = clean_hint == "soundcloud" or "soundcloud.com" in target_url
-        is_twitch = clean_hint == "twitch" or "twitch.tv" in target_url
+        # Username đã được đổi thành URL theo platform_hint ở trên. Với liên kết
+        # đầy đủ, chỉ tên miền quyết định nền tảng, kể cả khi query trỏ sang nơi khác.
+        host = self._hostname_of(target_url)
+        is_youtube = self._host_in(host, ("youtube.com", "youtu.be", "youtube-nocookie.com"))
+        is_tiktok = self._host_is(host, "tiktok.com")
+        is_soundcloud = self._host_is(host, "soundcloud.com")
+        is_twitch = self._host_is(host, "twitch.tv")
 
         # Quét tài khoản các nền tảng này chỉ ra video/âm thanh: trước đây chọn "Ảnh" vẫn
         # nhận về toàn video (TikTok liệt kê mọi bài, kể cả slideshow, dưới dạng video).
@@ -819,7 +830,8 @@ class MediaDispatcher(BaseExtractor):
                 return res
             # gallery-dl thành công nhưng trả về rỗng (không có exception)
             # → lưu lại để fallback bên dưới xử lý
-            gal_err_saved = self.gallery.empty_crawl_error(target_url, browser)
+            gal_err_saved = (RuntimeError(res.notice) if res.notice
+                             else self.gallery.empty_crawl_error(target_url, browser))
         except InstagramApiChanged as ig_err:
             gal_err_saved = ig_err
             reels = self._instagram_reels_fallback(
@@ -830,8 +842,8 @@ class MediaDispatcher(BaseExtractor):
         except Exception as gal_err:
             gal_err_saved = gal_err
 
-        # Fallback yt-dlp cho Facebook (Groups, Profile, Page...)
-        if "facebook.com" in target_url or "fb.com" in target_url:
+        # Danh sách yt-dlp của Facebook chỉ chứa video, không dùng thay kết quả ảnh.
+        if media_type != "image" and self._host_in(host, self._FACEBOOK_DOMAINS):
             self.warn(f"Facebook gallery-dl thất bại ({gal_err_saved}), yt-dlp fallback...")
             try:
                 return self.ytdlp.extract_playlist(
@@ -849,6 +861,7 @@ class MediaDispatcher(BaseExtractor):
         raise RuntimeError(f"Không tìm thấy tệp phương tiện nào từ {target_url}")
 
     # Mục Bài viết / Ảnh của một tài khoản Instagram (cùng dùng truy vấn danh sách bài đăng)
+    _IG_PHOTOS_URL_RE = re.compile(r"^https?://(?:www\.)?instagram\.com/[^/?#]+/photos/?(?:[?#]|$)", re.IGNORECASE)
     _IG_FEED_URL_RE = re.compile(r"^(https?://(?:www\.)?instagram\.com/[^/?#]+)/(?:posts|photos)/?$", re.IGNORECASE)
 
     def _instagram_reels_fallback(
@@ -970,6 +983,9 @@ class MediaDispatcher(BaseExtractor):
             return None
         try:
             page = self.page_media.extract(target_url, browser=browser)
+        except PostGoneError:
+            # Video mà yt-dlp tìm được thuộc trang chủ sau chuyển hướng.
+            raise
         except Exception as err:
             self.warn(f"Không đọc được phần còn lại của bài viết: {err}")
             return None
@@ -1225,7 +1241,7 @@ class MediaDispatcher(BaseExtractor):
         if "instagram.com" not in url.lower():
             return url
 
-        clean = url.split("?")[0].rstrip("/")
+        clean = re.split(r"[?#]", url, maxsplit=1)[0].rstrip("/")
         match = re.match(r"(https?://(?:www\.)?instagram\.com/)([^/?#]+)(?:/([a-zA-Z0-9_-]+))?$", clean, re.IGNORECASE)
         if match:
             base = match.group(1)
@@ -1236,7 +1252,9 @@ class MediaDispatcher(BaseExtractor):
             if username.lower() in ("p", "reel", "reels", "stories", "explore", "direct", "accounts"):
                 return url
 
-            # Nếu đã có subpath cụ thể
+            # Link /photos/ được dán trực tiếp cũng cần đi qua /posts/ khi lọc ảnh.
+            if subpath == "photos" and media_type == "image":
+                return f"{base}{username}/posts/"
             if subpath in ("posts", "photos", "reels", "tagged", "channel"):
                 return f"{clean}/"
 
