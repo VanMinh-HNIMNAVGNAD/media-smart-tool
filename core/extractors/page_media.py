@@ -323,7 +323,7 @@ class _Candidate:
     natural_h: int = 0
     path: Tuple[int, ...] = ()
     order: int = 0
-    source: str = ""                # img | link | full | video | iframe | meta | jsonld | bg | data | network
+    source: str = ""                # img | link | full | video | config | iframe | meta | jsonld | bg | data | network
     title: Optional[str] = None
     duration: Optional[str] = None
     decor: bool = False             # class của thẻ cho biết là emoji / avatar / icon
@@ -788,6 +788,94 @@ def video_candidate(
     )
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Player JavaScript (DPlayer, JW Player, Video.js, Flowplayer...)
+# ─────────────────────────────────────────────────────────────────────────────
+# HTML của các trang này không có <video>: link video nằm trong JSON ở thuộc tính data-*
+# (`<div class="dplayer" data-config='{"video":{"url":"...m3u8"}}'>`) hoặc trong script.
+# Không nhận ra chúng thì bài "ảnh bìa + player" chỉ ra đúng ảnh bìa.
+
+MAX_PLAYER_CONFIG_LEN = 256 * 1024
+_JS_PLAYER_TOKEN_RE = re.compile(
+    r"(?:d|jw|art|xg|flow|ck|ali|tc|video-?js|prism)-?player(?:-(?:app|container|wrapper|wrap|box))?|video-js|plyr|clappr"
+)
+_PLAYER_URL_ATTRS = ("data-url", "data-src", "data-video", "data-video-src", "data-video-url", "data-file", "data-hls")
+_NOT_CONTENT_ATTR_WORDS = frozenset({"ad", "ads", "advert", "advertising", "preroll", "vast", "preview", "trailer"})
+_PLAYER_POSTER_KEYS = ("pic", "poster", "image", "thumbnail", "cover")
+_PLAYER_TYPE_RE = re.compile(r"hls|m3u8|mpegurl|dash|mp4|webm", re.I)
+
+
+def is_js_player(attrs: Dict[str, str]) -> bool:
+    tokens, _ = _class_words(attrs)
+    return any(_JS_PLAYER_TOKEN_RE.fullmatch(t) for t in tokens)
+
+
+def _walk_player_config(node: Any, base: str, out: List[_Candidate], depth: int = 0) -> None:
+    """Chỉ đi theo các khoá nội dung đã biết: quảng cáo nằm ở khoá khác (video_player_ads...)."""
+    if depth > 6 or len(out) >= 50:
+        return
+    if isinstance(node, list):
+        for item in node[:50]:
+            _walk_player_config(item, base, out, depth + 1)
+        return
+    if isinstance(node, str):
+        node = {"url": node}
+    if not isinstance(node, dict):
+        return
+
+    listed = node.get("sources")
+    entries = [node] + (listed[:20] if isinstance(listed, list) else [listed])
+    sources: List[Tuple[str, str]] = []
+    for entry in entries:
+        if isinstance(entry, str):
+            entry = {"src": entry}
+        if not isinstance(entry, dict):
+            continue
+        type_ = entry.get("type") if isinstance(entry.get("type"), str) else ""
+        for key in ("file", "src", "url"):
+            url = _clean_url(entry.get(key), base)
+            # Link không có đuôi tệp chỉ được nhận khi cấu hình nói rõ là video
+            kind = media_kind_of_url(url) if url else None
+            if url and (kind in ("video", "stream") or (kind is None and _PLAYER_TYPE_RE.search(type_))):
+                sources.append((url, type_))
+    if sources:
+        poster = next((node[k] for k in _PLAYER_POSTER_KEYS if isinstance(node.get(k), str) and node[k]), None)
+        cand = video_candidate(None, sources, poster, base)
+        if cand:
+            cand.source = "config"
+            out.append(cand)
+        return
+    for key in ("video", "clip", "source", "playlist"):
+        if node.get(key):
+            _walk_player_config(node[key], base, out, depth + 1)
+
+
+def player_config_videos(attrs: Dict[str, str], base: str) -> List[_Candidate]:
+    """Video khai báo trong thuộc tính data-* của player JavaScript."""
+    out: List[_Candidate] = []
+    js_player: Optional[bool] = None
+    for key, value in attrs.items():
+        if not value or not key.startswith("data-") or len(value) > MAX_PLAYER_CONFIG_LEN:
+            continue
+        if _NOT_CONTENT_ATTR_WORDS.intersection(key.split("-")):
+            continue
+        text = value.strip()
+        if text[:1] in ("{", "["):
+            try:
+                _walk_player_config(json.loads(text), base, out)
+            except (ValueError, RecursionError):
+                continue
+        elif key in _PLAYER_URL_ATTRS:
+            if js_player is None:
+                js_player = is_js_player(attrs)
+            if js_player:
+                _walk_player_config(text, base, out)
+    unique: Dict[str, _Candidate] = {}
+    for cand in out:
+        unique.setdefault(cand.url, cand)
+    return list(unique.values())
+
+
 # Iframe nhúng KHÔNG phải trình phát video: bản đồ, biểu mẫu, bình luận, nút like...
 _NON_PLAYER_IFRAME_PARTS = (
     "google.com/maps", "maps.google.", "openstreetmap.", "docs.google.", "forms.gle",
@@ -880,6 +968,7 @@ class _MediaHTMLParser(HTMLParser):
         self.threads_links: List[Tuple[bool, str]] = []
         self._picture: Optional[Dict[str, Any]] = None
         self._video: Optional[Dict[str, Any]] = None
+        self._js_player: Optional[Dict[str, Any]] = None
         self.has_password = False
         self.text_len = 0
         self.script_count = 0
@@ -940,6 +1029,13 @@ class _MediaHTMLParser(HTMLParser):
         if tag not in _NO_DATA_SCAN_TAGS and len(attrs) > 0:
             for url in attribute_images(attrs, self.base_url):
                 self._add(_Candidate(kind="image", url=url, thumb=None, source="data"))
+            if self._js_player is None and is_js_player(attrs):
+                self._js_player = {
+                    "depth": depth, "path": tuple(self.open),
+                    "cands": len(self.cands), "players": len(self.player_paths),
+                }
+            for cand in player_config_videos(attrs, self.base_url):
+                self._add(cand)
 
         if tag == "a":
             href = _clean_url(attrs.get("href"), self.base_url)
@@ -967,6 +1063,7 @@ class _MediaHTMLParser(HTMLParser):
                 "sources": [],
                 "depth": depth,
                 "path": tuple(self.open),
+                "config": player_config_videos(attrs, self.base_url),
             }
         elif tag in ("iframe", "amp-iframe"):
             cand, unknown = iframe_candidate(
@@ -1048,6 +1145,10 @@ class _MediaHTMLParser(HTMLParser):
             if video["tag"] == "audio":
                 return
             cand = video_candidate(video["src"], video["sources"], video["poster"], self.base_url)
+            if cand is None and video["config"]:
+                # Video.js: <video data-setup='{"sources":[...]}'>
+                cand = video["config"][0]
+                cand.thumb = cand.thumb or _clean_url(video["poster"], self.base_url)
             if cand is None:
                 # <video> không có nguồn trong HTML: player JS sẽ gắn luồng (thường là blob:)
                 self.player_hint = True
@@ -1058,6 +1159,17 @@ class _MediaHTMLParser(HTMLParser):
             self.open = list(video["path"])
             self._add(cand)
             self.open = saved_open
+        if self._js_player and self._js_player["depth"] == depth:
+            player = self._js_player
+            self._js_player = None
+            if (
+                len(self.player_paths) == player["players"]
+                and not any(c.kind == "video" for c in self.cands[player["cands"]:])
+            ):
+                # Khung player rỗng: nguồn video do script gắn vào → cần mở trình duyệt
+                self.player_hint = True
+                if len(self.player_paths) < 200:
+                    self.player_paths.append(player["path"])
 
     def _void(self, tag: str, attrs: Dict[str, str]) -> None:
         if tag == "img":
@@ -1782,9 +1894,11 @@ class PageMediaExtractor(BaseExtractor):
         out = list(dynamic)
         keys = {("v:" + c.url) if c.kind == "video" else ("i:" + variant_key(c.url)) for c in out}
         dyn_has_image = any(c.kind == "image" for c in dynamic)
+        # Link ký (auth_key=...) đổi theo từng lần tải trang: cùng một video, khác query
+        dyn_videos = {c.url.split("?", 1)[0] for c in dynamic if c.kind == "video"}
         for c in static:
             key = ("v:" + c.url) if c.kind == "video" else ("i:" + variant_key(c.url))
-            if key in keys:
+            if key in keys or (c.source == "config" and c.url.split("?", 1)[0] in dyn_videos):
                 continue
             if c.kind == "video" or not dyn_has_image:
                 out.append(c)
@@ -2037,6 +2151,10 @@ def scan_from_dom(raw: Dict[str, Any]) -> PageScan:
             attrs = {k: str(v) for k, v in (item.get("attrs") or {}).items() if isinstance(v, str)}
             for url in attribute_images(attrs, base):
                 extra = _Candidate(kind="image", url=url, thumb=None, source="data")
+                extra.path = path
+                extra.order = order
+                cands.append(extra)
+            for extra in player_config_videos(attrs, base):
                 extra.path = path
                 extra.order = order
                 cands.append(extra)

@@ -589,3 +589,94 @@ def test_layout_wrapper_named_like_a_sidebar_still_counts_as_content():
     )
     items, _ = select_post_media(scan_html(page, "https://blog.example.com/p"))
     assert [i.url for i in items] == ["https://blog.example.com/photo-1.jpg", "https://blog.example.com/photo-2.jpg"]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Player JavaScript khai báo video ngoài thẻ <video> (DPlayer, JW Player, Video.js...)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _js_player_page(player, extra=""):
+    return (
+        '<html><head><title>Bài có player</title></head><body><article><div class="post-content" itemprop="articleBody">'
+        '<img src="/themes/x/images/banner.png?v=5" width="950" height="110"><p>' + "Nội dung. " * 80 + f"</p>{player}</div></article>{extra}</body></html>"
+    )
+
+
+def _scan_player(player, extra=""):
+    scan = scan_html(_js_player_page(player, extra), "https://site.example.com/archives/1/")
+    items, scope = select_post_media(scan)
+    return scan, items, scope
+
+
+def _data_attr(name, config):
+    return f"<div class=\"dplayer\" {name}='{json.dumps(config)}'></div>"
+
+
+def test_dplayer_data_config_is_read_as_video():
+    """Trang chỉ có banner + DPlayer từng ra đúng 1 ảnh banner, mất video."""
+    config = {
+        "theme": "#FADFA3",
+        "video_player_ads": [{"src": "https://ads.example.com/ad.mp4", "url": "https://ads.example.com/"}],
+        "video": {"url": "https://hls.example.com/v/index.m3u8?auth_key=1-2&v=3", "type": "hls", "pic": "/poster.jpg"},
+        "video_h265": {"url": "https://hls.example.com/v/index-h265.m3u8", "type": "hls"},
+    }
+    _, items, _ = _scan_player(_data_attr("data-config", config))
+    videos = [i for i in items if i.kind == "video"]
+    assert [v.url for v in videos] == ["https://hls.example.com/v/index.m3u8?auth_key=1-2&v=3"]
+    assert videos[0].via == "ytdlp"
+    assert videos[0].thumb == "https://site.example.com/poster.jpg"
+
+
+@pytest.mark.parametrize("config,expected", [
+    ({"file": "/a.mp4", "image": "/a.jpg"}, ["/a.mp4"]),
+    ({"sources": [{"file": "/a.m3u8"}, {"file": "/a.mp4"}]}, ["/a.mp4"]),
+    ({"playlist": [{"file": "/a.mp4"}, {"sources": [{"src": "/b.mp4"}]}]}, ["/a.mp4", "/b.mp4"]),
+    ({"clip": {"sources": [{"type": "application/x-mpegurl", "src": "/a.m3u8"}]}}, ["/a.m3u8"]),
+    ({"advertising": {"file": "/ad.mp4"}, "ads": [{"url": "/ad2.mp4"}], "preroll": {"src": "/ad3.mp4"}}, []),
+    ({"url": "/bai-viet/1", "image": "/a.jpg"}, []),
+    ({"video": "không phải link", "sources": None, "playlist": 3}, []),
+])
+def test_js_player_config_shapes(config, expected):
+    _, items, _ = _scan_player(_data_attr("data-setup", config))
+    assert [i.url for i in items if i.kind == "video"] == ["https://site.example.com" + e for e in expected]
+
+
+def test_broken_or_huge_player_config_is_ignored():
+    deep = "[" * 5000 + "]" * 5000
+    for value in ('{"video": {"url": "/a.mp4"', deep, '{"video":{"url":"/a.mp4"},"x":"' + "a" * 600_000 + '"}'):
+        _, items, _ = _scan_player(f"<div data-config='{value}'></div>")
+        assert [i for i in items if i.kind == "video"] == []
+
+
+def test_player_config_outside_post_is_ignored():
+    related = '<aside class="sidebar">' + _data_attr("data-config", {"video": {"url": "/other.mp4"}}) + "</aside>"
+    _, items, _ = _scan_player("", related)
+    assert [i for i in items if i.kind == "video"] == []
+
+
+def test_js_player_without_source_opens_browser(monkeypatch):
+    """Player lấy nguồn từ JS: phải mở trình duyệt thay vì trả ảnh banner như kết quả đủ."""
+    class FakeSniffer:
+        def is_available(self):
+            return True
+
+    ext = PageMediaExtractor(FakeSniffer())
+    for cls in ("dplayer", "jwplayer", "video-js vjs-default-skin", "artplayer-app", "xgplayer"):
+        scan, items, scope = _scan_player(f'<div class="{cls}" id="player"></div>')
+        assert ext._needs_dynamic(scan, items, scope, False), cls
+    # Đã đọc được nguồn hoặc player ở ngoài bài: không tốn 10-25 giây mở trình duyệt
+    scan, items, scope = _scan_player(_data_attr("data-config", {"video": {"url": "/a.mp4"}}))
+    assert not ext._needs_dynamic(scan, items, scope, False)
+    scan, items, scope = _scan_player("", '<aside class="sidebar"><div class="dplayer"></div></aside>')
+    assert not ext._needs_dynamic(scan, items, scope, False)
+
+
+def test_js_player_config_in_rendered_dom():
+    raw = {"dom": {
+        "url": "https://site.example.com/p", "textLen": 900,
+        "containers": [{"id": 0, "level": "article", "parent": None, "tag": "article", "text": 900}],
+        "items": [{"kind": "data", "path": [0], "attrs": {
+            "data-config": json.dumps({"video": {"url": "/v.m3u8", "type": "hls"}})}}],
+    }}
+    items, _ = select_post_media(page_media.scan_from_dom(raw))
+    assert [(i.kind, i.url) for i in items] == [("video", "https://site.example.com/v.m3u8")]

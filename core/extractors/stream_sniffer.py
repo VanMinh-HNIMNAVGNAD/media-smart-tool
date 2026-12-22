@@ -1090,7 +1090,13 @@ _COLLECT_PAGE_MEDIA_JS = """(opts) => {
       // Ảnh nằm trong thuộc tính data-* (khung so sánh trước/sau, slider, nền lazy)
       let dataAttrs = null;
       for (const a of el.attributes) {
-        if (!a.name.startsWith('data-') || !a.value || a.value.length > 4096) continue;
+        if (!a.name.startsWith('data-') || !a.value) continue;
+        // Cấu hình JSON của player JavaScript (DPlayer data-config, Flowplayer data-item...)
+        if (a.value.length <= 262144 && /^\\s*[\\[{]/.test(a.value) && /mp4|m3u8|mpd|webm|hls/i.test(a.value)) {
+          (dataAttrs = dataAttrs || {})[a.name] = a.value;
+          continue;
+        }
+        if (a.value.length > 4096) continue;
         if (!/\\.(jpe?g|png|gif|webp|avif|bmp|heic|jfif)(\\?|#|\\s|,|$)/i.test(a.value)) continue;
         (dataAttrs = dataAttrs || {})[a.name] = a.value;
       }
