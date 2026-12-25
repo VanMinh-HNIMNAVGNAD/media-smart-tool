@@ -2,14 +2,18 @@ import { memo, useCallback, useState, useEffect, useMemo, useRef } from 'react'
 import {
   IconDownload,
   IconClose,
-  IconPaste,
+  IconPasteClear,
   IconScissors,
   IconSubtitle,
   IconZip,
   IconVideo,
   IconAudio,
   IconCopy,
-  IconSettings,
+  IconCheck,
+  IconFolder,
+  IconInfo,
+  IconLock,
+  IconOptions,
 } from './Icons'
 import { VIDEO_CONTAINER_OPTIONS, detectPlatform, validatePlatformUrl, getPlatform, isGenericShortenerUrl, safeThumbSrc, previewSrcOf } from '../constants'
 import {
@@ -1591,10 +1595,18 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
     if (!isLoading) handleBatchExtract()
   })
 
+  // Icon của nút "Copy URL" biến thành ✓ trong chốc lát rồi trở lại
+  const [isUrlCopied, setIsUrlCopied] = useState(false)
+  const copiedTimer = useRef(null)
+  useEffect(() => () => clearTimeout(copiedTimer.current), [])
+
   const handleCopy = async (text) => {
     if (!text) return
     try {
       await navigator.clipboard.writeText(text)
+      setIsUrlCopied(true)
+      clearTimeout(copiedTimer.current)
+      copiedTimer.current = setTimeout(() => setIsUrlCopied(false), 1500)
       onShowToast?.({ type: 'success', title: 'Đã sao chép liên kết' })
     } catch {
       // Trước đây luôn báo "Đã sao chép" kể cả khi webview từ chối ghi clipboard
@@ -1649,25 +1661,14 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                 }}
                 disabled={isLoading}
               />
-              {url ? (
-                <button
-                  type="button"
-                  className="input-inline-btn"
-                  onClick={handleClearUrl}
-                  title="Xóa URL"
-                >
-                  <IconClose className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="input-inline-btn"
-                  onClick={() => handlePaste('single')}
-                  title="Dán từ bộ nhớ tạm"
-                >
-                  <IconPaste className="w-3.5 h-3.5" />
-                </button>
-              )}
+              <button
+                type="button"
+                className="input-inline-btn"
+                onClick={url ? handleClearUrl : () => handlePaste('single')}
+                title={url ? 'Xóa URL' : 'Dán từ bộ nhớ tạm'}
+              >
+                <IconPasteClear filled={url} className="w-3.5 h-3.5" />
+              </button>
             </div>
 
             <div className="pane-control-row">
@@ -1715,7 +1716,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                   onClick={handleCancelExtract}
                   title="Hủy giải mã đang chạy"
                 >
-                  ✕ Hủy
+                  <IconClose className="w-3 h-3" />
+                  <span>Hủy</span>
                 </button>
               )}
             </div>
@@ -1743,7 +1745,10 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                     {parsedBatchLinks.length}/{MAX_BATCH_LINKS} link
                   </span>
                   {batchStatusCounts.ok > 0 && (
-                    <span className="footer-stat-done">✓ {batchStatusCounts.ok} xong</span>
+                    <span className="footer-stat-done">
+                      <IconCheck className="w-3 h-3 icon-inline" />
+                      {batchStatusCounts.ok} xong
+                    </span>
                   )}
                   {batchStatusCounts.error > 0 && (
                     <button
@@ -1752,7 +1757,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                       onClick={() => setIsLinkListHidden(false)}
                       title="Xem link nào bị lỗi (rê chuột lên dòng để xem lý do)"
                     >
-                      ✕ {batchStatusCounts.error} lỗi
+                      <IconClose className="w-3 h-3 icon-inline" />
+                      {batchStatusCounts.error} lỗi
                     </button>
                   )}
                   {batchCounts.duplicate > 0 && <span>{batchCounts.duplicate} trùng</span>}
@@ -1828,7 +1834,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                 onClick={() => setIsOptionsOpen(!isOptionsOpen)}
                 title="Tùy chọn tải nâng cao"
               >
-                <IconSettings className="w-3 h-3" />
+                <IconOptions open={isOptionsOpen} className="w-3 h-3" />
                 <span>Tùy chọn</span>
               </button>
 
@@ -1863,7 +1869,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                     onClick={handleCancelExtract}
                     title="Hủy giải mã đang chạy"
                   >
-                    ✕ Hủy
+                    <IconClose className="w-3 h-3" />
+                    <span>Hủy</span>
                   </button>
                 )}
               </div>
@@ -1954,7 +1961,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                       onClick={() => handleDownloadBatch(false)}
                       disabled={isBatchBusy}
                     >
-                      <span>📁 Tải thư mục ({selectedCount})</span>
+                      <IconFolder className="w-3 h-3" />
+                      <span>Tải thư mục ({selectedCount})</span>
                     </button>
                     <button
                       type="button"
@@ -2039,7 +2047,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                     disabled={!singleMedia.originalUrl}
                     title={singleMedia.originalUrl ? 'Sao chép liên kết gốc' : 'Kết quả này không có liên kết gốc'}
                   >
-                    <IconCopy className="w-3 h-3" />
+                    <IconCopy copied={isUrlCopied} className="w-3 h-3" />
                     <span>Copy URL</span>
                   </button>
                   <button
@@ -2057,7 +2065,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                       onClick={() => setIsTrimmerOpen(!isTrimmerOpen)}
                       title="Chỉ tải một đoạn của video / âm thanh"
                     >
-                      <IconScissors className="w-3 h-3" />
+                      <IconScissors open={isTrimmerOpen} className="w-3 h-3" />
                       <span>Cắt đoạn</span>
                     </button>
                   )}
@@ -2066,7 +2074,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                     className={`minimal-small-btn ${isOptionsOpen ? 'active' : ''}`}
                     onClick={() => setIsOptionsOpen(!isOptionsOpen)}
                   >
-                    <IconSettings className="w-3 h-3" />
+                    <IconOptions open={isOptionsOpen} className="w-3 h-3" />
                     <span>Tùy chọn tải</span>
                   </button>
                 </div>
@@ -2247,7 +2255,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
 
                 {isTrimming && (
                   <p className="tools-setting-hint options-note">
-                    ✂️ Đang cắt đoạn: không nhúng phụ đề / chương, không tách chương và không bỏ đoạn tài trợ — các mốc
+                    <IconScissors className="w-3 h-3 icon-inline" />
+                    Đang cắt đoạn: không nhúng phụ đề / chương, không tách chương và không bỏ đoạn tài trợ — các mốc
                     đó tính theo video gốc nên sẽ lệch với đoạn cắt.
                   </p>
                 )}
@@ -2330,7 +2339,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
                           disabled={isAlbumBusy}
                           title="Tải ảnh trực tiếp vào một thư mục riêng biệt"
                         >
-                          <span>📁 Tải thư mục ({selectedCount})</span>
+                          <IconFolder className="w-3 h-3" />
+                          <span>Tải thư mục ({selectedCount})</span>
                         </button>
                         <button
                           type="button"
@@ -2362,12 +2372,15 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
             {singleMedia.streams !== null && singleMedia.streams !== undefined &&
              singleMedia.streams.length === 0 && resultNote?.kind === 'warning' && (
               <div className="stream-not-found-notice">
-                <div className="stream-not-found-icon">🔒</div>
+                <IconLock appear className="w-6 h-6 stream-not-found-icon" />
                 <div className="stream-not-found-text">
                   <strong>Không tìm được nguồn video tải được</strong>
                   <p>{resultNote.text}</p>
                   {/DRM/.test(resultNote.text) && (
-                    <p className="stream-not-found-hint">💡 Thử mở trang bằng trình duyệt, chọn chất lượng rồi sao chép link luồng (.m3u8) dán vào đây.</p>
+                    <p className="stream-not-found-hint">
+                      <IconInfo className="w-3 h-3 icon-inline" />
+                      Thử mở trang bằng trình duyệt, chọn chất lượng rồi sao chép link luồng (.m3u8) dán vào đây.
+                    </p>
                   )}
                 </div>
               </div>
@@ -2376,7 +2389,7 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
             {/* Lưu ý cho kết quả vẫn tải được (link chỉ có hình / chỉ có tiếng / chỉ là mảnh luồng) */}
             {resultNote?.kind === 'info' && (
               <div className="stream-info-note" role="note">
-                <span aria-hidden="true">ℹ️</span>
+                <IconInfo appear className="w-4 h-4" />
                 <span>{resultNote.text}</span>
               </div>
             )}
@@ -2384,7 +2397,8 @@ function LinkDownloader({ onShowToast, dlOptions = {} }) {
             {/* Badge khi stream được phát hiện bởi Playwright sniffer */}
             {singleMedia.description?.startsWith('🔍') && singleMedia.streams && singleMedia.streams.length > 0 && (
               <div className="sniff-success-badge">
-                🔍 Đã phát hiện {singleMedia.streams.length} nguồn stream ẩn qua Network Interceptor
+                <IconCheck className="w-4 h-4" />
+                <span>Đã phát hiện {singleMedia.streams.length} nguồn stream ẩn qua Network Interceptor</span>
               </div>
             )}
 

@@ -13,6 +13,12 @@ import {
   IconYouTube,
   IconReddit,
   IconSettings,
+  IconAlertCircle,
+  IconCheck,
+  IconClose,
+  IconCookie,
+  IconInfo,
+  IconSave,
 } from './Icons'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -247,7 +253,7 @@ export default function CookieManager({ isOpen, onClose, onCookieUpdated }) {
         rawPlatformKey,
         cookieStr,
       )
-      showToast('success', `✅ ${result.message || `Đã lưu ${result.cookie_count || 1} cookie cho ${result.platform}`}`)
+      showToast('success', result.message || `Đã lưu ${result.cookie_count || 1} cookie cho ${result.platform}`)
       setCookieInputs((prev) => ({ ...prev, [activeTab]: '' }))
       if (activeTab === 'custom') {
         setCustomDomain('')
@@ -264,7 +270,7 @@ export default function CookieManager({ isOpen, onClose, onCookieUpdated }) {
   const handleDelete = async (platform) => {
     try {
       await deletePlatformCookies(platform)
-      showToast('success', `🗑️ Đã xóa cookies của ${platform}`)
+      showToast('success', `Đã xóa cookies của ${platform}`)
       setConfirmDelete(null)
       await loadStatus()
       if (onCookieUpdated) onCookieUpdated()
@@ -281,18 +287,25 @@ export default function CookieManager({ isOpen, onClose, onCookieUpdated }) {
         {/* Header */}
         <div className="cm-header">
           <div className="cm-header-left">
-            <span className="cm-header-icon">🍪</span>
+            <IconCookie appear className="w-6 h-6" />
             <div>
               <h2 className="cm-title">Cookie Manager</h2>
               <p className="cm-subtitle">Lưu trữ Cookie thủ công — Luôn được ưu tiên khi tải nội dung yêu cầu đăng nhập</p>
             </div>
           </div>
-          <button className="cm-close-btn" onClick={onClose} title="Đóng">✕</button>
+          <button className="cm-close-btn" onClick={onClose} title="Đóng">
+            <IconClose className="w-4 h-4" />
+          </button>
         </div>
 
         {/* Toast */}
         {toast && (
           <div className={`cm-toast cm-toast-${toast.type}`}>
+            {toast.type === 'success' ? (
+              <IconCheck className="w-3.5 h-3.5 icon-inline" />
+            ) : (
+              <IconAlertCircle appear className="w-3.5 h-3.5 icon-inline" />
+            )}
             {toast.msg}
           </div>
         )}
@@ -320,7 +333,9 @@ export default function CookieManager({ isOpen, onClose, onCookieUpdated }) {
                       className="cm-chip-delete"
                       onClick={() => setConfirmDelete(p.platform)}
                       title={`Xóa cookie ${p.platform}`}
-                    >✕</button>
+                    >
+                      <IconClose className="w-3 h-3" />
+                    </button>
                   )}
                 </div>
               ))}
@@ -343,7 +358,7 @@ export default function CookieManager({ isOpen, onClose, onCookieUpdated }) {
                   <Icon className="w-4 h-4" />
                 </span>
                 <span className="cm-tab-name">{p.name}</span>
-                {ps?.has_cookies && <span className="cm-tab-badge">✓</span>}
+                {ps?.has_cookies && <IconCheck className="w-3 h-3 text-emerald-400" />}
               </button>
             )
           })}
@@ -353,7 +368,10 @@ export default function CookieManager({ isOpen, onClose, onCookieUpdated }) {
         <div className="cm-content">
           {/* Hướng dẫn */}
           <div className="cm-guide">
-            <p className="cm-guide-title">📋 Hướng dẫn lấy cookie từ DevTools:</p>
+            <p className="cm-guide-title">
+              <IconInfo className="w-3 h-3 icon-inline" />
+              Hướng dẫn lấy cookie từ DevTools:
+            </p>
             <ol className="cm-guide-steps">
               {activePlatform?.guide.map((g) => (
                 <li key={g.step} className="cm-guide-step">
@@ -408,7 +426,10 @@ export default function CookieManager({ isOpen, onClose, onCookieUpdated }) {
               onChange={(e) => setCookieInputs((prev) => ({ ...prev, [activeTab]: e.target.value }))}
               rows={5}
             />
-            <p className="cm-hint">💡 {activePlatform?.hint}</p>
+            <p className="cm-hint">
+              <IconInfo className="w-3 h-3 icon-inline" />
+              {activePlatform?.hint}
+            </p>
           </div>
 
           {/* Actions */}
@@ -425,7 +446,7 @@ export default function CookieManager({ isOpen, onClose, onCookieUpdated }) {
                 </>
               ) : (
                 <>
-                  <span>💾</span>
+                  <IconSave className="w-3.5 h-3.5" />
                   Lưu Cookie
                 </>
               )}

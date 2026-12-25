@@ -13,7 +13,7 @@ import {
   askForDownloadDirectory,
   checkToolUpdates,
 } from '../services/api'
-import { IconClose, IconRefresh, IconCheck, IconSettings, IconInfo, IconDownload } from './Icons'
+import { IconAlertCircle, IconCheck, IconClose, IconDownload, IconFolder, IconInfo, IconRefresh, IconSettings } from './Icons'
 import { errorToast } from '../utils/toasts'
 
 const IS_WINDOWS = typeof navigator !== 'undefined' && /windows/i.test(navigator.userAgent || '')
@@ -332,7 +332,7 @@ export default function ToolsManagerModal({ isOpen, onClose, onShowToast, onSett
         {/* Modal Header */}
         <div className="tools-modal-header">
           <div className="tools-title-group">
-            <IconSettings className="w-4 h-4 text-emerald-400" />
+            <IconSettings appear className="w-4 h-4 text-emerald-400" />
             <h3 className="tools-modal-heading">Công cụ &amp; Engine Hệ Thống</h3>
           </div>
           <div className="tools-actions-right">
@@ -343,7 +343,7 @@ export default function ToolsManagerModal({ isOpen, onClose, onShowToast, onSett
               disabled={loading}
               title="Quét lại phiên bản & đường dẫn công cụ, tra lại bản mới nhất"
             >
-              <IconRefresh className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <IconRefresh loop={loading} className="w-3.5 h-3.5" />
             </button>
             <button type="button" className="btn-modal-close" onClick={onClose} title="Đóng">
               <IconClose className="w-4 h-4" />
@@ -354,7 +354,10 @@ export default function ToolsManagerModal({ isOpen, onClose, onShowToast, onSett
         <div className="tools-modal-body">
           {sidecar && !sidecar.healthy && sidecar.state !== 'uninitialized' && (
             <div className="tools-sidecar-alert">
-              <strong>⚠ Engine bóc tách (Python worker) đang không hoạt động.</strong>
+              <strong>
+                <IconAlertCircle appear className="w-3.5 h-3.5 icon-inline" />
+                Engine bóc tách (Python worker) đang không hoạt động.
+              </strong>
               <p>
                 Mọi thao tác phân tích liên kết và quét tài khoản sẽ thất bại cho tới khi engine chạy lại.
                 Hãy cài đặt/khắc phục Python rồi bấm <em>Khởi động lại</em> ở mục Python 3 bên dưới.
@@ -385,7 +388,7 @@ export default function ToolsManagerModal({ isOpen, onClose, onShowToast, onSett
                         <span className={`tool-status-badge ${isInstalled ? 'badge-installed' : 'badge-not-installed'}`}>
                           {isInstalled ? (
                             <>
-                              <IconCheck className="w-3 h-3 inline mr-0.5 text-emerald-400" />
+                              <IconCheck className="w-3 h-3 icon-inline text-emerald-400" />
                               <span>{version ? `v${version}` : 'Đã cài'}</span>
                             </>
                           ) : (
@@ -462,7 +465,7 @@ export default function ToolsManagerModal({ isOpen, onClose, onShowToast, onSett
                   onChange={(e) => patchSetting('downloadDir', e.target.value)}
                 />
                 <button type="button" className="btn-refresh-small" onClick={handlePickDownloadDir} title="Chọn thư mục">
-                  📁
+                  <IconFolder className="w-3.5 h-3.5" />
                 </button>
               </span>
             </label>

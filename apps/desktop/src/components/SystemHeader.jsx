@@ -9,7 +9,17 @@ import {
   getAlwaysAskDownloadDir,
   setAlwaysAskDownloadDir,
 } from '../services/api'
-import { IconChevronDown, IconCheck, IconRefresh, IconHistory, IconSettings, IconSun, IconMoon } from './Icons'
+import {
+  IconChevron,
+  IconCheck,
+  IconCookie,
+  IconFolder,
+  IconHistory,
+  IconNumbers,
+  IconRefresh,
+  IconSettings,
+  IconTheme,
+} from './Icons'
 import { describeError } from '../utils/messages'
 import { applyTheme, getStoredTheme, nextTheme } from '../utils/theme'
 const mediaLogo = '/favicon.svg'
@@ -117,7 +127,7 @@ export default function SystemHeader({ onOpenHistory, onOpenCookies, onOpenTools
   const formatDirDisplay = (dir) => {
     if (!dir) return 'Thư mục lưu'
     const parts = dir.replace(/\\/g, '/').split('/').filter(Boolean)
-    return parts.length > 0 ? `📁 ${parts[parts.length - 1]}` : '📁 Thư mục lưu'
+    return parts.length > 0 ? parts[parts.length - 1] : 'Thư mục lưu'
   }
 
   // Đóng dropdown khi click ra ngoài hoặc nhấn phím ESC
@@ -187,7 +197,7 @@ export default function SystemHeader({ onOpenHistory, onOpenCookies, onOpenTools
                 <span className="trigger-label-small">Cookies:</span>
                 <strong className="trigger-browser-name">{currentBrowserName}</strong>
               </div>
-              <IconChevronDown className="w-3.5 h-3.5 text-slate-400 chevron-icon" />
+              <IconChevron open={isDropdownOpen} className="w-3.5 h-3.5 text-slate-400" />
             </button>
 
             {isDropdownOpen && (
@@ -221,7 +231,8 @@ export default function SystemHeader({ onOpenHistory, onOpenCookies, onOpenTools
                           <strong>{b.name}</strong>
                           {(b.detected || b.installed) ? (
                             <span className="badge-detected-chip badge-primary">
-                              ✓ Đã nhận diện
+                              <IconCheck className="w-3 h-3 icon-inline" />
+                              Đã nhận diện
                             </span>
                           ) : (
                             <span className="badge-detected-chip">
@@ -255,7 +266,7 @@ export default function SystemHeader({ onOpenHistory, onOpenCookies, onOpenTools
             onClick={onOpenCookies}
             title="Quản lý Cookie — Xác thực Instagram, X, TikTok..."
           >
-            <span className="cookie-icon">🍪</span>
+            <IconCookie className="w-4 h-4 text-slate-400" />
             <span>Cookie</span>
             {cookieCount > 0 && (
               <span className="cookie-count-badge">{cookieCount}</span>
@@ -270,6 +281,7 @@ export default function SystemHeader({ onOpenHistory, onOpenCookies, onOpenTools
               onClick={handleSelectFolder}
               title={`Thư mục lưu hiện tại:\n${downloadDir || 'Mặc định (~/Downloads)'}\n\nNhấp để chọn thư mục lưu khác...`}
             >
+              <IconFolder className="w-4 h-4 text-slate-400" />
               <span className="folder-name-text">{formatDirDisplay(downloadDir)}</span>
             </button>
             <label
@@ -305,7 +317,7 @@ export default function SystemHeader({ onOpenHistory, onOpenCookies, onOpenTools
             onClick={onOpenRenumber}
             title="Đánh số lại: cộng thêm số vào 001_, 002_… của các tệp đã tải (khi trang ra thêm ảnh)"
           >
-            <span aria-hidden="true">🔢</span>
+            <IconNumbers className="w-4 h-4 text-slate-400" />
             <span>Đánh số lại</span>
           </button>
 
@@ -328,7 +340,7 @@ export default function SystemHeader({ onOpenHistory, onOpenCookies, onOpenTools
             title={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối (đỡ chói mắt)'}
             aria-label={theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối'}
           >
-            {theme === 'dark' ? <IconSun className="w-4 h-4" /> : <IconMoon className="w-4 h-4" />}
+            <IconTheme moon={theme !== 'dark'} className="w-4 h-4" />
           </button>
 
           {/* Tools & Engine Status Trigger */}

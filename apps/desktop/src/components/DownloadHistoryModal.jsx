@@ -264,7 +264,7 @@ export default function DownloadHistoryModal({ isOpen, onClose, onShowToast }) {
         <div className="history-modal-header">
           <div className="history-title-row">
             <div className="history-icon-badge">
-              <IconHistory className="w-4 h-4 text-blue-400" />
+              <IconHistory appear className="w-4 h-4 text-blue-400" />
             </div>
             <h3 className="history-modal-heading">Lịch sử tải xuống</h3>
             {items.length > 0 && (
@@ -292,7 +292,7 @@ export default function DownloadHistoryModal({ isOpen, onClose, onShowToast }) {
               disabled={isLoading || isClearing}
               title="Cập nhật lại danh sách"
             >
-              <IconRefresh className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+              <IconRefresh loop={isLoading} className="w-3.5 h-3.5" />
               <span>{isLoading ? 'Đang đọc...' : 'Làm mới'}</span>
             </button>
             <button
@@ -311,7 +311,7 @@ export default function DownloadHistoryModal({ isOpen, onClose, onShowToast }) {
         {confirmClear && (
           <div className="history-confirm-banner">
             <div className="history-confirm-message">
-              <IconAlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+              <IconAlertCircle appear className="w-4 h-4 text-rose-400 flex-shrink-0" />
               <span>Bạn có chắc chắn muốn xóa toàn bộ lịch sử tải xuống? Thao tác này không thể hoàn tác.</span>
             </div>
             <div className="history-confirm-actions">
@@ -338,7 +338,7 @@ export default function DownloadHistoryModal({ isOpen, onClose, onShowToast }) {
         {pendingRetention && (
           <div className="history-confirm-banner">
             <div className="history-confirm-message">
-              <IconAlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+              <IconAlertCircle appear className="w-4 h-4 text-rose-400 flex-shrink-0" />
               <span>
                 Có {pendingRetention.count} mục lịch sử cũ hơn {pendingRetention.days} ngày sẽ bị xoá ngay. Tiếp tục?
               </span>
@@ -367,7 +367,7 @@ export default function DownloadHistoryModal({ isOpen, onClose, onShowToast }) {
         {clearError && (
           <div className="history-confirm-banner history-clear-error">
             <div className="history-confirm-message">
-              <IconAlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+              <IconAlertCircle appear className="w-4 h-4 text-rose-400 flex-shrink-0" />
               <span>{clearError}</span>
             </div>
             <div className="history-confirm-actions">
@@ -388,7 +388,7 @@ export default function DownloadHistoryModal({ isOpen, onClose, onShowToast }) {
           ) : error ? (
             <div className="history-empty-state">
               <div className="empty-icon-wrap">
-                <IconAlertCircle className="w-8 h-8 text-rose-500" />
+                <IconAlertCircle appear className="w-8 h-8 text-rose-500" />
               </div>
               <p className="empty-state-text text-rose-400">Không thể tải lịch sử</p>
               <span className="empty-state-hint">{error}</span>
@@ -396,7 +396,7 @@ export default function DownloadHistoryModal({ isOpen, onClose, onShowToast }) {
           ) : items.length === 0 ? (
             <div className="history-empty-state">
               <div className="empty-icon-wrap">
-                <IconHistory className="w-8 h-8 text-slate-500" />
+                <IconHistory appear className="w-8 h-8 text-slate-500" />
               </div>
               <p className="empty-state-text">Chưa có tệp nào được tải về.</p>
               <span className="empty-state-hint">Các tệp bạn tải xuống sẽ xuất hiện tại đây.</span>

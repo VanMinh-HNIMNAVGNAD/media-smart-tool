@@ -119,13 +119,32 @@ svg {
 .h-8 { height: 32px; }
 .h-6 { height: 24px; }
 
-/* Animation Utilities — được dùng cho icon "đang quét/đang tải" nhưng trước đây
-   chưa từng được định nghĩa nên các icon đó đứng yên */
-.animate-spin { animation: spin 0.8s linear infinite; }
-.animate-bounce { animation: crwl-bounce 1s ease-in-out infinite; }
-@keyframes crwl-bounce {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2px); }
+/* Icon động (components/AnimatedIcon.jsx) */
+.app-icon {
+  vertical-align: middle;
+}
+
+/* Thư viện tự chèn quy tắc này bằng thẻ <style>, nhưng CSP của bản đóng gói có thể chặn;
+   khai báo lại ở đây để icon luôn theo màu chữ thay vì hoá đen trên nền tối. */
+.app-icon path[stroke^='rgb'] { stroke: currentColor; }
+.app-icon path[fill^='rgb'] { fill: currentColor; }
+
+/* Icon nằm lẫn trong dòng chữ */
+.icon-inline {
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+
+/* Đang tải: hai nét đầu là mũi tên, nhún xuống khay (nét thứ ba đứng yên) */
+.icon-downloading svg > g > g > g:nth-child(-n + 2) {
+  animation: icon-download-drop 1s ease-in-out infinite;
+}
+@keyframes icon-download-drop {
+  0%, 100% { transform: translateY(-1.5px); }
+  50% { transform: translateY(1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .icon-downloading svg > g > g > g:nth-child(-n + 2) { animation: none; }
 }
 
 /* Color Utilities */

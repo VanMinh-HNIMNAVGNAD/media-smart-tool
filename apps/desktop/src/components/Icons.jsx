@@ -1,3 +1,272 @@
+import { useEffect, useState } from 'react'
+import alertCircle from 'react-useanimations/lib/alertCircle'
+import clock from 'react-useanimations/lib/clock'
+import download from 'react-useanimations/lib/download2'
+import film from 'react-useanimations/lib/film'
+import folder from 'react-useanimations/lib/folder'
+import hash from 'react-useanimations/lib/hash'
+import image from 'react-useanimations/lib/image'
+import lock from 'react-useanimations/lib/lock'
+import music from 'react-useanimations/lib/music'
+import refresh from 'react-useanimations/lib/refreshCcw'
+import save from 'react-useanimations/lib/save'
+import settings from 'react-useanimations/lib/settings'
+import { iconAnimation } from '../utils/iconAnimation'
+import AnimatedIcon from './AnimatedIcon'
+
+/* ── Icon có sẵn của react-useanimations ─────────────────────────────────── */
+
+/**
+ * Icon của thư viện vẽ trong khung 32 nhưng hình chỉ nằm ở vùng 24 giữa khung, nên trông nhỏ
+ * hơn 25% so với icon tự vẽ. Cắt khung về 24 để mọi icon cùng cỡ với cùng một className.
+ */
+function cropped(animation) {
+  const { animationData } = animation
+  const inset = (animationData.w - 24) / 2
+  const shift = ([x, y, ...rest]) => [x - inset, y - inset, ...rest]
+  const layers = animationData.layers.map((layer) => {
+    // Lớp có cha thì toạ độ tính theo cha, dời cha là đủ
+    if (layer.parent !== undefined) return layer
+    const position = layer.ks.p
+    const k = position.a ? position.k.map((key) => (key.s ? { ...key, s: shift(key.s) } : key)) : shift(position.k)
+    return { ...layer, ks: { ...layer.ks, p: { ...position, k } } }
+  })
+  return { ...animation, animationData: { ...animationData, w: 24, h: 24, layers } }
+}
+
+const ALERT = cropped(alertCircle)
+const CLOCK = cropped(clock)
+const DOWNLOAD = cropped(download)
+const FILM = cropped(film)
+const FOLDER = cropped(folder)
+const HASH = cropped(hash)
+const IMAGE = cropped(image)
+const LOCK = cropped(lock)
+const MUSIC = cropped(music)
+const REFRESH = cropped(refresh)
+const SAVE = cropped(save)
+const SETTINGS = cropped(settings)
+
+export const IconDownload = (props) => <AnimatedIcon animation={DOWNLOAD} interaction="hover-replay" {...props} />
+export const IconAudio = (props) => <AnimatedIcon animation={MUSIC} interaction="hover-replay" {...props} />
+export const IconVideo = (props) => <AnimatedIcon animation={FILM} interaction="hover-replay" {...props} />
+export const IconImage = (props) => <AnimatedIcon animation={IMAGE} interaction="hover-replay" {...props} />
+export const IconFolder = (props) => <AnimatedIcon animation={FOLDER} interaction="hover" {...props} />
+export const IconNumbers = (props) => <AnimatedIcon animation={HASH} interaction="hover-replay" {...props} />
+export const IconRefresh = (props) => <AnimatedIcon animation={REFRESH} interaction="hover-replay" {...props} />
+export const IconAlertCircle = (props) => <AnimatedIcon animation={ALERT} interaction="hover-replay" {...props} />
+export const IconHistory = (props) => <AnimatedIcon animation={CLOCK} interaction="hover-replay" {...props} />
+export const IconLock = (props) => <AnimatedIcon animation={LOCK} interaction="hover" {...props} />
+export const IconSave = (props) => <AnimatedIcon animation={SAVE} interaction="hover-replay" {...props} />
+export const IconSettings = (props) => <AnimatedIcon animation={SETTINGS} interaction="hover" {...props} />
+
+/* ── Icon tự vẽ: thư viện không có hình tương ứng ────────────────────────── */
+
+const X_DOWN = 'M6 6L18 18'
+const X_UP = 'M18 6L6 18'
+const CHECK_MARK = 'M4 12L9 17L20 6'
+
+const CLOSE = iconAnimation({ strokes: [[X_DOWN], [X_UP]], spin: [0, 90], frames: 20, interaction: 'hover-replay' })
+
+const SUBTITLE = iconAnimation({
+  strokes: [
+    ['M4 4H20A2 2 0 0 1 22 6V18A2 2 0 0 1 20 20H4A2 2 0 0 1 2 18V6A2 2 0 0 1 4 4Z'],
+    ['M7 11H17', 'M7 11H7.5', 'M7 11H17', 'M7 11H17'],
+    ['M7 15H10', 'M7 15H7.5', 'M7 15H7.5', 'M7 15H10'],
+    ['M14 15H17', 'M14 15H14.5', 'M14 15H14.5', 'M14 15H17'],
+  ],
+  frames: 48,
+  interaction: 'hover-replay',
+})
+
+const COOKIE = iconAnimation({
+  strokes: [
+    ['M12 2A10 10 0 1 0 22 12A4 4 0 0 1 17 7A4 4 0 0 1 12 2'],
+    ['M8.5 8.5L8.51 8.5'],
+    ['M16 15.5L16.01 15.5'],
+    ['M12 12L12.01 12'],
+    ['M11 17L11.01 17'],
+    ['M7 14L7.01 14'],
+  ],
+  spin: [0, -16, 12, -6, 0],
+  frames: 48,
+  interaction: 'hover-replay',
+})
+
+const TRASH = iconAnimation({
+  strokes: [
+    ['M3 6H21', 'M3.2 3.6L21 6'],
+    ['M8 6V4A2 2 0 0 1 10 2H14A2 2 0 0 1 16 4V6', 'M8 4.2V3A1.8 1.8 0 0 1 10 1.3L14 1.9A1.8 1.8 0 0 1 16 4V5.3'],
+    ['M5 6V20A2 2 0 0 0 7 22H17A2 2 0 0 0 19 20V6', 'M5 9V20A2 2 0 0 0 7 22H17A2 2 0 0 0 19 20V9'],
+    ['M10 11V17', 'M10 13V18'],
+    ['M14 11V17', 'M14 13V18'],
+  ],
+  frames: 16,
+  interaction: 'hover',
+})
+
+const ZIP = iconAnimation({
+  strokes: [
+    ['M2 3H22V8H2Z', 'M2 1.5H22V5.5H2Z'],
+    ['M4 8V21H20V8', 'M4 9V21H20V9'],
+    ['M10 12H14', 'M10 15H14'],
+  ],
+  frames: 16,
+  interaction: 'hover',
+})
+
+const INFO = iconAnimation({
+  strokes: [
+    ['M22 12A10 10 0 1 1 2 12A10 10 0 0 1 22 12'],
+    ['M12 16V12', 'M12 16V13.5', 'M12 16V11.5', 'M12 16V12'],
+    ['M12 8L12.01 8', 'M12 10.5L12.01 10.5', 'M12 7L12.01 7', 'M12 8L12.01 8'],
+  ],
+  frames: 36,
+  interaction: 'hover-replay',
+})
+
+// Dấu ✓ tự vẽ ra từ điểm đầu bên trái
+const CHECK = iconAnimation({ strokes: [['M4 12L4 12.01L4.01 12', CHECK_MARK]], frames: 22 })
+
+export const IconTrash = (props) => <AnimatedIcon animation={TRASH} {...props} />
+export const IconZip = (props) => <AnimatedIcon animation={ZIP} {...props} />
+export const IconInfo = (props) => <AnimatedIcon animation={INFO} {...props} />
+export const IconClose = (props) => <AnimatedIcon animation={CLOSE} {...props} />
+export const IconSubtitle = (props) => <AnimatedIcon animation={SUBTITLE} {...props} />
+export const IconCookie = (props) => <AnimatedIcon animation={COOKIE} {...props} />
+
+/* ── Icon biến hình: một icon tự chuyển hình theo trạng thái ─────────────── */
+
+const ARROW_HEAD = 'M7 10L12 15L17 10'
+const ARROW_SHAFT = 'M12 3L12 15'
+const TRAY = 'M3 15V19A2 2 0 0 0 5 21H19A2 2 0 0 0 21 19V15'
+
+const DOWNLOAD_TO_CHECK = iconAnimation({
+  strokes: [[ARROW_HEAD, CHECK_MARK], [ARROW_SHAFT, null], [TRAY, null]],
+  frames: 28,
+})
+const DOWNLOAD_TO_CLOSE = iconAnimation({
+  strokes: [[ARROW_HEAD, X_UP], [ARROW_SHAFT, X_DOWN], [TRAY, null]],
+  frames: 28,
+})
+
+const THEME = iconAnimation({
+  strokes: [
+    // Mặt trời → mặt trăng: cùng điểm đầu bên phải và cùng chiều vẽ nên lõi "khuyết" dần
+    ['M16 12A4 4 0 1 1 8 12A4 4 0 0 1 16 12', 'M21 12.79A9 9 0 1 1 11.21 3A7 7 0 0 0 21 12.79'],
+    ['M12 2V4', null],
+    ['M17.66 6.34L19.07 4.93', null],
+    ['M20 12H22', null],
+    ['M17.66 17.66L19.07 19.07', null],
+    ['M12 20V22', null],
+    ['M6.34 17.66L4.93 19.07', null],
+    ['M4 12H2', null],
+    ['M6.34 6.34L4.93 4.93', null],
+  ],
+  spin: [-90, 0],
+  frames: 32,
+})
+
+const PASTE_TO_CLEAR = iconAnimation({
+  strokes: [
+    ['M8 4H6A2 2 0 0 0 4 6V20A2 2 0 0 0 6 22H18A2 2 0 0 0 20 20V6A2 2 0 0 0 18 4H16', X_DOWN],
+    ['M9 2H15A1 1 0 0 1 16 3V5A1 1 0 0 1 15 6H9A1 1 0 0 1 8 5V3A1 1 0 0 1 9 2Z', X_UP],
+  ],
+  frames: 26,
+})
+
+const COPY_TO_CHECK = iconAnimation({
+  strokes: [
+    ['M11 9H20A2 2 0 0 1 22 11V20A2 2 0 0 1 20 22H11A2 2 0 0 1 9 20V11A2 2 0 0 1 11 9Z', CHECK_MARK],
+    ['M5 15H4A2 2 0 0 1 2 13V4A2 2 0 0 1 4 2H13A2 2 0 0 1 15 4V5', null],
+  ],
+  frames: 26,
+})
+
+const CHEVRON = iconAnimation({ strokes: [['M6 9L12 15L18 9', 'M6 15L12 9L18 15']], frames: 18 })
+
+const SCISSORS_TO_CLOSE = iconAnimation({
+  strokes: [
+    ['M20 4L8.12 15.88', X_UP],
+    ['M8.12 8.12L12 12', 'M6 6L12 12'],
+    ['M14.47 14.48L20 20', 'M12 12L18 18'],
+    ['M9 6A3 3 0 1 1 3 6A3 3 0 0 1 9 6', null],
+    ['M9 18A3 3 0 1 1 3 18A3 3 0 0 1 9 18', null],
+  ],
+  frames: 26,
+})
+
+const OPTIONS_TO_CLOSE = iconAnimation({
+  strokes: [
+    ['M12 7H21', X_UP],
+    ['M3 17H12', X_DOWN],
+    ['M3 7H6', null],
+    ['M18 17H21', null],
+    ['M12 7A3 3 0 1 1 6 7A3 3 0 0 1 12 7', null],
+    ['M18 17A3 3 0 1 1 12 17A3 3 0 0 1 18 17', null],
+  ],
+  frames: 26,
+})
+
+/** Mặt trời ↔ mặt trăng. `moon` = hiện mặt trăng. */
+export const IconTheme = ({ moon, ...props }) => <AnimatedIcon animation={THEME} active={Boolean(moon)} {...props} />
+
+/** Dán ↔ ✕ của ô nhập. `filled` = ô đã có nội dung, bấm vào để xoá. */
+export const IconPasteClear = ({ filled, ...props }) => (
+  <AnimatedIcon animation={PASTE_TO_CLEAR} active={Boolean(filled)} {...props} />
+)
+
+/** Sao chép → ✓. */
+export const IconCopy = ({ copied, ...props }) => (
+  <AnimatedIcon animation={COPY_TO_CHECK} active={Boolean(copied)} {...props} />
+)
+
+/** Mũi tên xuống ↔ lên của danh sách thả. */
+export const IconChevron = ({ open, ...props }) => <AnimatedIcon animation={CHEVRON} active={Boolean(open)} {...props} />
+
+/** Kéo ↔ ✕ khi khung cắt đoạn đang mở. */
+export const IconScissors = ({ open, ...props }) => (
+  <AnimatedIcon animation={SCISSORS_TO_CLOSE} active={Boolean(open)} {...props} />
+)
+
+/** Thanh trượt ↔ ✕ khi bảng tuỳ chọn đang mở. */
+export const IconOptions = ({ open, ...props }) => (
+  <AnimatedIcon animation={OPTIONS_TO_CLOSE} active={Boolean(open)} {...props} />
+)
+
+/**
+ * Trả về `value` trễ một khung hình. Trình phát cần được vẽ ở hình đầu trước rồi mới biến hình;
+ * nhận hình mới và trạng thái mới cùng lúc thì nó dựng lại và nhảy thẳng tới hình cuối.
+ */
+function useNextFrame(value, initial) {
+  const [delayed, setDelayed] = useState(initial)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setDelayed(value))
+    return () => cancelAnimationFrame(frame)
+  }, [value])
+  return delayed
+}
+
+/** Dấu ✓ tự vẽ một lần khi xuất hiện. */
+export function IconCheck({ className = 'w-4 h-4' }) {
+  const drawn = useNextFrame(true, false)
+  return <AnimatedIcon animation={CHECK} active={drawn} className={className} />
+}
+
+/** Mũi tên tải (lặp) → ✓ khi xong, → ✕ khi lỗi / huỷ. `status`: 'running' | 'done' | 'failed'. */
+export function IconDownloadStatus({ status, className = 'w-5 h-5' }) {
+  const finished = status !== 'running'
+  const morphed = useNextFrame(finished, finished)
+  return (
+    <AnimatedIcon
+      animation={status === 'failed' ? DOWNLOAD_TO_CLOSE : DOWNLOAD_TO_CHECK}
+      active={finished && morphed}
+      className={`${className} ${finished ? '' : 'icon-downloading'}`}
+    />
+  )
+}
+
+/* ── Logo nền tảng: giữ nguyên hình thương hiệu ──────────────────────────── */
 
 export function IconYouTube({ className = 'w-5 h-5' }) {
   return (
@@ -87,284 +356,10 @@ export function IconBilibili({ className = 'w-5 h-5' }) {
   )
 }
 
-export function IconDownload({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-      <polyline points="7 10 12 15 17 10" />
-      <line x1="12" y1="15" x2="12" y2="3" />
-    </svg>
-  )
-}
-
-export function IconAudio({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M9 18V5l12-2v13" />
-      <circle cx="6" cy="18" r="3" />
-      <circle cx="18" cy="16" r="3" />
-    </svg>
-  )
-}
-
-export function IconVideo({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <polygon points="23 7 16 12 23 17 23 7" />
-      <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
-    </svg>
-  )
-}
-
-export function IconMute({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M11 5L6 9H2v6h4l5 4V5z" />
-      <line x1="23" y1="9" x2="17" y2="15" />
-      <line x1="17" y1="9" x2="23" y2="15" />
-    </svg>
-  )
-}
-
-export function IconPaste({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-      <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
-    </svg>
-  )
-}
-
-export function IconCopy({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-    </svg>
-  )
-}
-
-export function IconTrash({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <polyline points="3 6 5 6 21 6" />
-      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-    </svg>
-  )
-}
-
-export function IconSparkles({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
-    </svg>
-  )
-}
-
-export function IconCheck({ className = 'w-4 h-4' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-      <polyline points="20 6 9 17 4 12" />
-    </svg>
-  )
-}
-
-export function IconZip({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M4 4v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2z" />
-      <polyline points="10 2 10 10 14 10 14 2" />
-      <path d="M10 6h4" />
-      <path d="M10 14h4v4h-4z" />
-    </svg>
-  )
-}
-
-export function IconPlay({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="currentColor">
-      <polygon points="5 3 19 12 5 21 5 3" />
-    </svg>
-  )
-}
-
-export function IconChevronDown({ className = 'w-4 h-4' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <polyline points="6 9 12 15 18 9" />
-    </svg>
-  )
-}
-
-export function IconLayers({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <polygon points="12 2 2 7 12 12 22 7 12 2" />
-      <polyline points="2 17 12 22 22 17" />
-      <polyline points="2 12 12 17 22 12" />
-    </svg>
-  )
-}
-
-export function IconRefresh({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <polyline points="23 4 23 10 17 10" />
-      <polyline points="1 20 1 14 7 14" />
-      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
-    </svg>
-  )
-}
-
-export function IconAlertCircle({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="10" />
-      <line x1="12" y1="8" x2="12" y2="12" />
-      <line x1="12" y1="16" x2="12.01" y2="16" />
-    </svg>
-  )
-}
-
-export function IconInfo({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="10" />
-      <line x1="12" y1="16" x2="12" y2="12" />
-      <line x1="12" y1="8" x2="12.01" y2="8" />
-    </svg>
-  )
-}
-
-export function IconExternalLink({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-      <polyline points="15 3 21 3 21 9" />
-      <line x1="10" y1="14" x2="21" y2="3" />
-    </svg>
-  )
-}
-
-export function IconClose({ className = 'w-4 h-4' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="18" y1="6" x2="6" y2="18" />
-      <line x1="6" y1="6" x2="18" y2="18" />
-    </svg>
-  )
-}
-
-export function IconSubtitle({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="2" y="4" width="20" height="16" rx="2" />
-      <path d="M7 15h3" />
-      <path d="M14 15h3" />
-      <path d="M7 11h10" />
-    </svg>
-  )
-}
-
-export function IconScissors({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="6" cy="6" r="3" />
-      <circle cx="6" cy="18" r="3" />
-      <line x1="20" y1="4" x2="8.12" y2="15.88" />
-      <line x1="14.47" y1="14.48" x2="20" y2="20" />
-      <line x1="8.12" y1="8.12" x2="12" y2="12" />
-    </svg>
-  )
-}
-
-export function IconImage({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-      <circle cx="8.5" cy="8.5" r="1.5" />
-      <polyline points="21 15 16 10 5 21" />
-    </svg>
-  )
-}
-
-export function IconChevronUp({ className = 'w-4 h-4' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <polyline points="18 15 12 9 6 15" />
-    </svg>
-  )
-}
-
-export function IconGlobe({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="10" />
-      <line x1="2" y1="12" x2="22" y2="12" />
-      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10z" />
-    </svg>
-  )
-}
-
-export function IconHistory({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-      <path d="M3 3v5h5" />
-      <path d="M12 7v5l4 2" />
-    </svg>
-  )
-}
-
 export function IconMovie({ className = 'w-5 h-5' }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="currentColor">
       <path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z" />
-    </svg>
-  )
-}
-
-export function IconShield({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-    </svg>
-  )
-}
-
-export function IconShieldCheck({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-      <polyline points="9 12 11 14 15 10" />
-    </svg>
-  )
-}
-
-export function IconSettings({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="3" />
-      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-    </svg>
-  )
-}
-
-
-
-export function IconSun({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-    </svg>
-  )
-}
-
-export function IconMoon({ className = 'w-5 h-5' }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
     </svg>
   )
 }

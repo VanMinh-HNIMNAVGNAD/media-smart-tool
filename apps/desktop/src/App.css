@@ -325,14 +325,6 @@ button, .tab-btn, .pane-toggle-btn, .system-brand-group, .system-drag-handle, .p
   font-size: 13px;
 }
 
-.chevron-icon {
-  transition: transform 0.2s ease;
-}
-
-.browser-selector-trigger.is-open .chevron-icon {
-  transform: rotate(180deg);
-}
-
 .browser-dropdown-menu {
   position: absolute;
   top: calc(100% + 6px);
@@ -506,10 +498,6 @@ button, .tab-btn, .pane-toggle-btn, .system-brand-group, .system-drag-handle, .p
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
-}
-
-.cookie-icon {
-  font-size: 14px;
 }
 
 .cookie-count-badge {
@@ -3798,8 +3786,6 @@ button, .tab-btn, .pane-toggle-btn, .system-brand-group, .system-drag-handle, .p
 }
 
 .stream-not-found-icon {
-  font-size: 22px;
-  flex-shrink: 0;
   margin-top: 2px;
 }
 

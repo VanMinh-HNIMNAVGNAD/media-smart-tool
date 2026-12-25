@@ -1,5 +1,5 @@
 import { memo, useCallback, useState, useEffect, useRef } from 'react'
-import { IconDownload, IconCheck, IconClose } from './Icons'
+import { IconClose, IconDownloadStatus, IconFolder } from './Icons'
 import { openDownloadFolder } from '../services/api'
 import { formatSeconds } from '../hooks/useDownloadTasks'
 import { describeError, fileNameOf, shortenMiddle } from '../utils/messages'
@@ -106,15 +106,10 @@ export default function DownloadProgressCard({
       <div className="progress-card-header">
         <div className="progress-card-title-group">
           <div className="progress-status-icon">
-            {isDone ? (
-              <IconCheck className="w-4 h-4 text-emerald-400" />
-            ) : isCancelled ? (
-              <IconClose className="w-4 h-4 text-amber-400" />
-            ) : isError ? (
-              <IconClose className="w-4 h-4 text-rose-400" />
-            ) : (
-              <IconDownload className="w-4 h-4 text-blue-400 animate-bounce" />
-            )}
+            <IconDownloadStatus
+              status={isDone ? 'done' : isError || isCancelled ? 'failed' : 'running'}
+              className={`w-4 h-4 ${isDone ? 'text-emerald-400' : isCancelled ? 'text-amber-400' : isError ? 'text-rose-400' : 'text-blue-400'}`}
+            />
           </div>
           <div className="progress-card-text">
             <h4 className="progress-task-name" title={titleText || 'Tệp tải xuống'}>
@@ -167,7 +162,8 @@ export default function DownloadProgressCard({
               }}
               title={`Mở thư mục chứa tệp:\n${savedPath}`}
             >
-              📁 Mở thư mục
+              <IconFolder className="w-3.5 h-3.5" />
+              <span>Mở thư mục</span>
             </button>
           )}
           {isFinished && onDismiss && (

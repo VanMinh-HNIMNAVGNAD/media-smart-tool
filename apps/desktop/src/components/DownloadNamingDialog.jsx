@@ -29,7 +29,7 @@ export default function DownloadNamingDialog({ count, canReorder, asZip, albumNa
       <form className="history-modal-card" onSubmit={submit}>
         <div className="history-modal-header">
           <div className="history-title-row">
-            <IconDownload className="w-4 h-4" />
+            <IconDownload appear className="w-4 h-4" />
             <h3 className="history-modal-heading" id="naming-title">Đánh số đầu tên tệp khi tải về?</h3>
           </div>
           <button type="button" className="modal-close-icon-btn" onClick={() => onFinish(null)} aria-label="Đóng">

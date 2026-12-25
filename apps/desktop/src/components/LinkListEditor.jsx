@@ -1,4 +1,5 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react'
+import { IconClose } from './Icons'
 import { displayLink, extractLinks, newLinksOnly } from '../utils/links'
 import { insertTextAtCursor } from '../utils/textInput'
 
@@ -199,7 +200,7 @@ function LinkListEditor({
                     removeLine(row.index)
                   }}
                 >
-                  ×
+                  <IconClose className="w-3 h-3" />
                 </button>
               )}
             </div>

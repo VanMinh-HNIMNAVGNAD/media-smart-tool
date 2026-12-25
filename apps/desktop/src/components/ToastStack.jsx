@@ -35,7 +35,7 @@ function ToastItem({ toast, onDismiss }) {
       onMouseLeave={() => setHovered(false)}
     >
       <span className="toast-icon">
-        <Icon className="w-4 h-4" />
+        <Icon appear className="w-4 h-4" />
       </span>
       <div className="toast-body">
         <strong className="toast-title">{toast.title}</strong>

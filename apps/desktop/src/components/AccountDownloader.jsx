@@ -1,12 +1,13 @@
 import { memo, useCallback, useEffect, useState, useMemo, useRef } from 'react'
 import {
   IconClose,
-  IconPaste,
+  IconPasteClear,
   IconVideo,
   IconImage,
   IconDownload,
   IconZip,
-  IconSettings,
+  IconFolder,
+  IconOptions,
 } from './Icons'
 import { detectPlatform, VIDEO_CONTAINER_OPTIONS, previewSrcOf } from '../constants'
 import {
@@ -1007,7 +1008,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
             onClick={() => setIsOptionsOpen(!isOptionsOpen)}
             title="Tùy chọn tải: container, tăng tốc, metadata..."
           >
-            <IconSettings className="w-3.5 h-3.5" />
+            <IconOptions open={isOptionsOpen} className="w-3.5 h-3.5" />
             <span>Tùy chọn</span>
           </button>
         </div>
@@ -1106,25 +1107,14 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
               }}
               disabled={isCrawling}
             />
-            {accountInput ? (
-              <button
-                type="button"
-                className="input-inline-btn"
-                onClick={handleClearAccount}
-                title="Xóa tài khoản"
-              >
-                <IconClose className="w-3.5 h-3.5" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="input-inline-btn"
-                onClick={handlePaste}
-                title="Dán từ bộ nhớ tạm"
-              >
-                <IconPaste className="w-3.5 h-3.5" />
-              </button>
-            )}
+            <button
+              type="button"
+              className="input-inline-btn"
+              onClick={accountInput ? handleClearAccount : handlePaste}
+              title={accountInput ? 'Xóa tài khoản' : 'Dán từ bộ nhớ tạm'}
+            >
+              <IconPasteClear filled={accountInput} className="w-3.5 h-3.5" />
+            </button>
           </div>
 
           <div className="pane-control-row" style={{ marginBottom: '8px' }}>
@@ -1221,7 +1211,8 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
                 onClick={handleCancelCrawl}
                 title="Dừng tiến trình quét đang chạy"
               >
-                ✕ Hủy
+                <IconClose className="w-3 h-3" />
+                <span>Hủy</span>
               </button>
             )}
           </div>
@@ -1312,7 +1303,8 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
                       disabled={isProfileBatchBusy}
                       title="Tải toàn bộ tệp đã chọn trực tiếp vào thư mục riêng"
                     >
-                      <span>📁 Tải thư mục ({selectedProfileCount})</span>
+                      <IconFolder className="w-3 h-3" />
+                      <span>Tải thư mục ({selectedProfileCount})</span>
                     </button>
                     <button
                       type="button"

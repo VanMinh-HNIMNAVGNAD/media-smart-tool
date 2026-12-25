@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { askForDownloadDirectory, renumberFiles } from '../services/api'
-import { IconClose, IconRefresh } from './Icons'
+import { IconClose, IconFolder, IconNumbers } from './Icons'
 import { errorToast } from '../utils/toasts'
 
 /**
@@ -87,7 +87,7 @@ export default function RenumberModal({ isOpen, onClose, onShowToast }) {
       <div className="history-modal-card renumber-modal-card">
         <div className="history-modal-header">
           <div className="history-title-row">
-            <IconRefresh className="w-4 h-4" />
+            <IconNumbers appear className="w-4 h-4" />
             <h3 className="history-modal-heading">Đánh số lại tệp trong thư mục</h3>
           </div>
           <button type="button" className="modal-close-icon-btn" onClick={onClose} aria-label="Đóng">
@@ -104,7 +104,8 @@ export default function RenumberModal({ isOpen, onClose, onShowToast }) {
 
           <div className="renumber-row">
             <button type="button" className="btn-folder-trigger" onClick={handlePick}>
-              📁 {dir ? 'Đổi thư mục' : 'Chọn thư mục'}
+              <IconFolder className="w-4 h-4" />
+              <span>{dir ? 'Đổi thư mục' : 'Chọn thư mục'}</span>
             </button>
             <span className="renumber-dir" title={dir}>{dir || 'Chưa chọn thư mục'}</span>
           </div>
