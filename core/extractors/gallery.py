@@ -14,6 +14,7 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional, List, Dict, Any, Tuple
 from .base import BaseExtractor
+from .facebook_posts import FacebookPosts, post_key as facebook_post_key
 from .media_probe import MANIFEST_EXTS, VIDEO_FILE_EXTS
 from .ytdlp import YtDlpExtractor
 from ..cancellation import (
@@ -73,10 +74,6 @@ class GalleryDlExtractor(BaseExtractor):
     # cũ không biết tuỳ chọn `-o post-range` thì bỏ qua, không báo lỗi.)
     _POST_RANGE_CATEGORIES = frozenset({"onlyhaven"})
 
-    # Mỗi tệp là một bài riêng (gallery-dl không cho biết ảnh nào cùng bài). Facebook còn
-    # phải mở từng trang ảnh, 1-2 giây mỗi tệp: nới --range gấp 5 lần làm "20 bài" thành
-    # 100 lượt tải trang rồi bỏ 80, lâu tới mức tưởng app bị treo.
-    _ONE_FILE_PER_POST_CATEGORIES = frozenset({"facebook"})
     # Danh sách chỉ có một loại media: lọc ảnh/video không loại bỏ gì nên không cần lấy dư
     _FB_SINGLE_TYPE_RE = re.compile(
         r"^https?://(?:[\w-]+\.)*(?:facebook|fb)\.com/[^?#]+/(?:photos|videos)/?(?:[?#]|$)", re.IGNORECASE
@@ -108,6 +105,11 @@ class GalleryDlExtractor(BaseExtractor):
     _EXPAND_POST_TIMEOUT = int(os.environ.get("CRWL_EXPAND_POST_TIMEOUT", "30"))
     # Số bài lấy dư (tối đa) khi lọc theo loại media
     _TYPE_FILTER_HEADROOM = max(0, int(os.environ.get("CRWL_TYPE_FILTER_HEADROOM", "50")))
+
+    # Facebook: gallery-dl mở từng trang ảnh, 1-2 giây mỗi ảnh
+    _FB_SECONDS_PER_POST = 12
+    # Thời gian chờ đọc nốt thứ tự ảnh của các bài cuối sau khi quét xong
+    _FB_ARRANGE_SEC = 15
 
     # Khoá nhận diện bài đăng, theo thứ tự ưu tiên (đủ dùng cho instagram,
     # twitter/X, bluesky, facebook, reddit, pinterest, threads, tumblr...).
@@ -216,8 +218,11 @@ class GalleryDlExtractor(BaseExtractor):
 
         # Quét càng nhiều bài thì càng cần nhiều thời gian; một mốc cố định khiến
         # lựa chọn "Tất cả" luôn chết vì timeout.
+        is_facebook = self._category_of(profile_url) == "facebook"
         if timeout is None:
-            timeout = self._timeout_for(limit, range_start, range_end)
+            timeout = self._timeout_for(
+                limit, range_start, range_end, self._FB_SECONDS_PER_POST if is_facebook else 3
+            )
 
         # `range_start`/`range_end` và `limit` nay tính theo BÀI ĐĂNG.
         if range_start and range_end and range_end >= range_start:
@@ -234,14 +239,38 @@ class GalleryDlExtractor(BaseExtractor):
         filtering = media_type in ("image", "video")
         if last_post > 0 and filtering and not x_timelines and not self._FB_SINGLE_TYPE_RE.match(profile_url):
             fetch_last = last_post + min(last_post, self._TYPE_FILTER_HEADROOM)
-        if x_timelines:
-            raw_entries, code, stderr, timed_out = self._crawl_x_media(
-                x_timelines, browser, last_post, timeout
+        fb_posts = FacebookPosts(browser, fetch_last) if is_facebook else None
+        try:
+            if x_timelines:
+                crawled = self._crawl_x_media(x_timelines, browser, last_post, timeout)
+            elif fb_posts:
+                left = remaining_time()
+                if left is not None:
+                    timeout = min(timeout, max(5, left - self._FB_ARRANGE_SEC - 5))
+                crawled = self._crawl_entries(profile_url, browser, fetch_last, timeout, fb_posts=fb_posts)
+            else:
+                crawled = self._crawl_entries(profile_url, browser, fetch_last, timeout)
+            return self._build_crawl_result(
+                crawled, profile_url, media_type, browser, first_post, last_post,
+                bool(x_timelines and len(x_timelines) > 1), fb_posts,
             )
-        else:
-            raw_entries, code, stderr, timed_out = self._crawl_entries(
-                profile_url, browser, fetch_last, timeout
-            )
+        finally:
+            if fb_posts:
+                fb_posts.close()
+
+    def _build_crawl_result(
+        self,
+        crawled: Tuple[List[Any], int, str, bool],
+        profile_url: str,
+        media_type: str,
+        browser: Optional[str],
+        first_post: int,
+        last_post: int,
+        merge_by_time: bool,
+        fb_posts: Optional[FacebookPosts],
+    ) -> ProfileCrawlResult:
+        raw_entries, code, stderr, timed_out = crawled
+        filtering = media_type in ("image", "video")
 
         # gallery-dl -j báo lỗi qua entry [-1, {...}] trên STDOUT (không phải stderr),
         # nên phải soi cả hai nguồn mới nhận ra được trường hợp thiếu cookie đăng nhập.
@@ -284,7 +313,7 @@ class GalleryDlExtractor(BaseExtractor):
 
         # Giới hạn và khoảng đều tính theo bài đăng có media đúng loại.
         groups = self._group_by_post(raw_entries)
-        if x_timelines and len(x_timelines) > 1:
+        if merge_by_time:
             # Ghép hai timeline ảnh + video lại theo thời gian: ID tweet (snowflake)
             # tăng dần theo thời điểm đăng, mới nhất lên đầu như trên trang Media.
             groups.sort(key=self._tweet_order, reverse=True)
@@ -294,6 +323,9 @@ class GalleryDlExtractor(BaseExtractor):
             groups = groups[first_post - 1:last_post]
         if not filtering:
             groups = self._expand_incomplete_posts(groups, browser)
+        if fb_posts:
+            # Lệnh dừng chỉ có 10 giây trước khi app huỷ hẳn lượt quét
+            fb_posts.arrange(groups, 5 if is_stopping() else self._FB_ARRANGE_SEC)
 
         result = self._parse_crawl_result(groups, raw_entries, profile_url, media_type)
         if not result.media and filtering:
@@ -340,6 +372,7 @@ class GalleryDlExtractor(BaseExtractor):
         last_post: int,
         timeout: float,
         _depth: int = 0,
+        fb_posts: Optional[FacebookPosts] = None,
     ) -> Tuple[List[Any], int, str, bool]:
         """Chạy gallery-dl cho một URL quét, trả về (entries, mã thoát, stderr, đã_quá_giờ).
 
@@ -363,8 +396,9 @@ class GalleryDlExtractor(BaseExtractor):
             elif category in self._POST_RANGE_CATEGORIES:
                 cmd.extend(["-o", f"post-range=1-{last_post}"])
                 limit_desc = f"post-range=1-{last_post}"
-            elif category in self._ONE_FILE_PER_POST_CATEGORIES:
-                cmd.extend(["--range", f"1-{last_post}"])
+            elif fb_posts:
+                # Số ảnh mỗi bài không biết trước: FacebookPosts tự dừng gallery-dl khi đủ
+                # bài. Mỗi ảnh tốn 1-2 giây nên không quét dư rồi bỏ.
                 limit_desc = f"posts 1-{last_post}"
             else:
                 budget = min(
@@ -376,8 +410,13 @@ class GalleryDlExtractor(BaseExtractor):
         cmd.append(url)
 
         self.log(f"gallery-dl crawl ({limit_desc}): {url}")
+
+        def on_line(line: str) -> bool:
+            self._count_media_line(line)
+            return bool(fb_posts and fb_posts.feed(line))
+
         try:
-            code, stdout, stderr = self.run_process(cmd, timeout=timeout, on_stdout_line=self._count_media_line)
+            code, stdout, stderr = self.run_process(cmd, timeout=timeout, on_stdout_line=on_line)
         finally:
             self._cleanup_cookie(tmp_cookie)
 
@@ -412,6 +451,7 @@ class GalleryDlExtractor(BaseExtractor):
                 last_post,
                 timeout if left is None else min(timeout, left),
                 _depth + 1,
+                fb_posts,
             )
             collected.extend(child_entries)
             stderr_parts.append(child_err or "")
@@ -726,6 +766,9 @@ class GalleryDlExtractor(BaseExtractor):
     @classmethod
     def _post_key(cls, meta: Dict[str, Any], fallback: str) -> str:
         """Khoá nhận diện bài đăng chứa tệp này."""
+        facebook = facebook_post_key(meta)
+        if facebook:
+            return facebook
         parts = cls._id_post_parts(meta)
         if parts:
             return "post:" + ":".join(parts)
@@ -835,6 +878,9 @@ class GalleryDlExtractor(BaseExtractor):
         seen = len(entries)
         if seen == 0:
             return False
+        first = entries[0][2] if len(entries[0]) > 2 and isinstance(entries[0][2], dict) else {}
+        if first.get("category") == "facebook":
+            return False  # `num` là vị trí trong album Ảnh, không phải trong bài
         if cls._declared_file_count(entries) > seen:
             return True
         if seen > 1:
@@ -1147,6 +1193,8 @@ class GalleryDlExtractor(BaseExtractor):
                     if meta.get("category") == "pixiv" and meta.get("num") is not None:
                         # Pixiv đánh số trang từ 0, giao diện hiển thị từ 1.
                         num_in_post = int(meta["num"]) + 1
+                    elif meta.get("category") == "facebook":
+                        num_in_post = position  # `num` đếm theo album, không theo bài
                     else:
                         num_in_post = int(meta.get("num") or position)
                 except (TypeError, ValueError):
@@ -1225,7 +1273,9 @@ class GalleryDlExtractor(BaseExtractor):
                 pass
 
     @staticmethod
-    def _timeout_for(limit: int, range_start: Optional[int], range_end: Optional[int]) -> int:
+    def _timeout_for(
+        limit: int, range_start: Optional[int], range_end: Optional[int], seconds_per_post: int = 3
+    ) -> int:
         """Ước lượng thời gian chờ theo số lượng mục cần quét (giây)."""
         if range_start and range_end and range_end >= range_start:
             # gallery-dl phải đi qua mọi bài trước range_start nên chi phí tính theo range_end
@@ -1238,7 +1288,7 @@ class GalleryDlExtractor(BaseExtractor):
             return 540
         # `count` nay là SỐ BÀI ĐĂNG, mỗi bài có thể chứa nhiều tệp nên tốn thời
         # gian hơn trước. ~3s mỗi bài, kẹp trong khoảng 90s..540s.
-        return max(90, min(540, 60 + int(count * 3)))
+        return max(90, min(540, 60 + int(count * seconds_per_post)))
 
     # Dấu hiệu gallery-dl gặp lỗi do thiếu cookie đăng nhập.
     # 'username' KeyError là cách Instagram báo "chưa đăng nhập" khi bóc tách profile.

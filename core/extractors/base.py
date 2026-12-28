@@ -14,6 +14,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..cancellation import (
+    _kill as kill_tree,
     attach_request,
     cap_timeout,
     current_request_id,
@@ -48,9 +49,10 @@ class _LineStreamer:
     ``Popen.communicate()`` chỉ trả dữ liệu khi tiến trình kết thúc, nên không thể
     báo tiến độ. `communicate()` ở đây có cùng cách dùng: ném TimeoutExpired khi quá
     giờ, và gọi lại sau khi kill thì trả về phần đã đọc được.
+    `on_line` trả về True nghĩa là đã đủ dữ liệu: kết thúc tiến trình ngay.
     """
 
-    def __init__(self, proc: subprocess.Popen, on_line: Callable[[str], None]):
+    def __init__(self, proc: subprocess.Popen, on_line: Callable[[str], Optional[bool]]):
         self._proc = proc
         self._out: List[str] = []
         self._err: List[str] = []
@@ -60,7 +62,9 @@ class _LineStreamer:
             attach_request(req_id)  # luồng mới: on_line cần biết mình thuộc request nào
             for line in proc.stdout:
                 self._out.append(line)
-                on_line(line)
+                if on_line(line):
+                    kill_tree(proc)
+                    break
 
         def read_stderr() -> None:
             for line in proc.stderr:
@@ -149,11 +153,12 @@ class BaseExtractor:
         timeout: float = 60,
         cwd: Optional[str] = None,
         env: Optional[Dict[str, str]] = None,
-        on_stdout_line: Optional[Callable[[str], None]] = None,
+        on_stdout_line: Optional[Callable[[str], Optional[bool]]] = None,
     ) -> Tuple[int, str, str]:
         """Thực thi tiến trình và thu thập kết quả với timeout.
 
-        `on_stdout_line`: được gọi với từng dòng stdout ngay khi tiến trình in ra.
+        `on_stdout_line`: được gọi với từng dòng stdout ngay khi tiến trình in ra;
+        trả về True để kết thúc tiến trình vì đã đủ dữ liệu.
         Người dùng dừng sớm lượt quét thì trả về phần đã đọc được, như khi quá giờ.
 
         Dùng Popen + os.killpg để đảm bảo kill toàn bộ process group

@@ -2,8 +2,8 @@
 Quét tài khoản Facebook "không ra gì" (12/2026): gallery-dl mở từng trang ảnh một
 (1-2 giây mỗi ảnh) nên lượt quét dài trông như bị treo, bấm Hủy thì mất sạch.
 
-  1. Facebook: mỗi ảnh là một "bài" → `--range` phải đúng bằng số bài người dùng chọn,
-     không nới gấp 5 lần như nền tảng có nhiều tệp mỗi bài.
+  1. Facebook: dừng gallery-dl ngay khi đủ số bài người dùng chọn, không quét dư gấp 5
+     lần như nền tảng khác (thứ tự ảnh trong bài: xem test_facebook_post_order.py).
   2. Đang quét phải báo số tệp đã tìm thấy.
   3. Lệnh `stop` kết thúc sớm lượt quét và GIỮ phần đã quét; `cancel` vẫn bỏ hết.
 
@@ -66,14 +66,22 @@ def _range_of(args):
 # ── 1. Không quét dư ─────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("media_type", ["all", "image"])
-def test_facebook_photos_fetches_exactly_the_requested_posts(fake_gdl, media_type):
-    GalleryDlExtractor().crawl_profile(FB_PHOTOS, limit=20, media_type=media_type, browser="none")
-    assert _range_of(fake_gdl()[0]) == "1-20"
+def test_facebook_photos_fetches_exactly_the_requested_posts(monkeypatch, fake_gdl, media_type):
+    monkeypatch.setenv("FAKE_FAST", "21")
+    monkeypatch.setenv("FAKE_HANG", "60")  # quét tiếp sau bài 21 là treo
+    started = time.monotonic()
+    res = GalleryDlExtractor().crawl_profile(FB_PHOTOS, limit=20, media_type=media_type, browser="none")
+    assert time.monotonic() - started < 10
+    assert len(res.media) == 20
 
 
-def test_facebook_range_stops_at_the_last_requested_post(fake_gdl):
-    GalleryDlExtractor().crawl_profile(FB_PHOTOS, limit=11, browser="none", range_start=30, range_end=40)
-    assert _range_of(fake_gdl()[0]) == "1-40"
+def test_facebook_range_stops_at_the_last_requested_post(monkeypatch, fake_gdl):
+    monkeypatch.setenv("FAKE_FAST", "41")
+    monkeypatch.setenv("FAKE_HANG", "60")
+    started = time.monotonic()
+    res = GalleryDlExtractor().crawl_profile(FB_PHOTOS, limit=11, browser="none", range_start=30, range_end=40)
+    assert time.monotonic() - started < 10
+    assert [m.url.rsplit("/", 1)[-1] for m in res.media] == [f"{i}.jpg" for i in range(30, 41)]
 
 
 def test_platforms_with_many_files_per_post_keep_the_headroom(fake_gdl):
