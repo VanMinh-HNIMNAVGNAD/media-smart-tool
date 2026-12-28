@@ -39,6 +39,7 @@ from core.cancellation import (
     begin_request,
     cancel_request,
     end_request,
+    stop_request,
 )
 from core.cookies.browser_cookies import export_cookies_for_domains, pick_cookie_browser
 from core.dispatcher import MediaDispatcher
@@ -88,7 +89,12 @@ def handle_request(dispatcher: MediaDispatcher, resolver: UrlResolver, req: dict
         budget = float(req.get("budget_sec") or 0) or None
     except (TypeError, ValueError):
         budget = None
-    begin_request(req_id, budget)
+    on_progress = None
+    if action == "crawl":
+        # Thông điệp giữa chừng: có "event" nên Rust không nhầm với phản hồi cuối cùng
+        def on_progress(files: int) -> None:
+            output_json({"id": req_id, "event": "progress", "files": files})
+    begin_request(req_id, budget, on_progress)
     try:
         if action == "extract":
             res = dispatcher.extract(url, browser=req.get("browser"))
@@ -222,10 +228,14 @@ def run_stdin_worker(dispatcher: MediaDispatcher, resolver: UrlResolver) -> None
 
             # Lệnh huỷ phải xử lý NGAY tại vòng đọc. Nếu đẩy vào pool, nó sẽ xếp
             # hàng sau đúng những request đang bận mà nó cần huỷ → không bao giờ chạy.
-            if str(req.get("action") or "").lower() == "cancel":
+            # "stop" = kết thúc sớm lượt quét nhưng vẫn trả về phần đã quét được.
+            control = str(req.get("action") or "").lower()
+            if control in ("cancel", "stop"):
                 target = str(req.get("target") or req.get("target_id") or "").strip()
-                killed = cancel_request(target) if target else 0
-                sys.stderr.write(f"[Sidecar] Huỷ request '{target}': đã kill {killed} tiến trình con\n")
+                end_early = cancel_request if control == "cancel" else stop_request
+                killed = end_early(target) if target else 0
+                verb = "Huỷ" if control == "cancel" else "Dừng sớm"
+                sys.stderr.write(f"[Sidecar] {verb} request '{target}': đã kill {killed} tiến trình con\n")
                 sys.stderr.flush()
                 output_json({
                     "id": req.get("id"),

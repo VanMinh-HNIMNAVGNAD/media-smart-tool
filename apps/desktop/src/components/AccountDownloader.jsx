@@ -12,7 +12,8 @@ import {
 import { detectPlatform, VIDEO_CONTAINER_OPTIONS, previewSrcOf } from '../constants'
 import {
   crawlProfile,
-  cancelExtraction,
+  stopCrawl,
+  onCrawlProgress,
   cancelDownload,
   startNativeDownload,
   createTaskId,
@@ -31,6 +32,7 @@ import { concurrentFragmentsFor } from '../utils/media'
 import StartNumberOption from './StartNumberOption'
 import { containerNote, optionLimits } from '../utils/downloadOptions'
 import { errorToast, openFolderAction, savedToast } from '../utils/toasts'
+import { crawlResultToast, crawlStatusText } from '../utils/crawl'
 
 // Số tệp lỗi trong câu tổng kết của backend: "Đã tải 3 tệp ..., 2 tệp thất bại."
 const failedCountOf = (message) => Number(/(\d+) tệp thất bại/.exec(message || '')?.[1] || 0)
@@ -259,7 +261,8 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
   const { selected, positions, toggle, toggleGroup, replace: replaceSelection } = useMediaSelection()
   const [isCancellingCrawl, setIsCancellingCrawl] = useState(false)
   const crawlTaskRef = useRef(null)
-  // Bấm Huỷ thì lượt quét kết thúc bằng lỗi "Đã huỷ...": không được báo như lỗi thật
+  // Bấm Dừng khi chưa quét được gì thì lượt quét kết thúc bằng lỗi "Đã huỷ...": không
+  // được báo như lỗi thật
   const crawlCancelledRef = useRef(false)
   // Mỗi lượt tải một thẻ tiến trình riêng — tải song song không còn ghi đè nhau
   const {
@@ -334,6 +337,7 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
       setElapsedCrawl(Math.floor((Date.now() - startedAt) / 1000))
     }, 1000)
 
+    let unlistenProgress = null
     try {
       const isRange = crawlLimit === 'range'
       let startNum = undefined
@@ -350,7 +354,10 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
         limitNum = Math.max(1, parseInt(crawlLimit, 10) || 20)
       }
 
-      setStatusText('Đang quét và lấy danh sách phương tiện...')
+      setStatusText(crawlStatusText(0))
+      // Không nghe được tiến độ thì vẫn quét bình thường
+      unlistenProgress = await onCrawlProgress((files) => setStatusText(crawlStatusText(files)), crawlTaskId)
+        .catch(() => null)
       const resultData = await crawlProfile({
         url: target,
         limit: limitNum,
@@ -361,33 +368,21 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
         taskId: crawlTaskId,
       })
 
-      if (crawlCancelledRef.current) {
-        onShowToast?.({ type: 'info', title: 'Đã dừng quét tài khoản' })
-      } else if (resultData && resultData.media && resultData.media.length > 0) {
+      if (resultData?.media?.length > 0) {
         setProfileResult(resultData)
         setResultSeq((seq) => seq + 1)
         replaceSelection()
-        // `notice`: chỉ quét được một phần (vd. Instagram đổi API mục Bài viết → chỉ có Reels)
-        onShowToast?.({
-          type: resultData.notice ? 'warning' : 'success',
-          title: `Đã quét được ${resultData.media.length} tệp`,
-          message: resultData.notice || (resultData.name ? `Từ tài khoản ${resultData.name}` : ''),
-        })
-      } else {
-        onShowToast?.({
-          type: 'warning',
-          title: 'Không tìm thấy tệp công khai nào',
-          message: 'Tài khoản có thể đang để riêng tư hoặc cần cookie đăng nhập (🍪).',
-        })
       }
+      onShowToast?.(crawlResultToast(resultData, crawlCancelledRef.current))
     } catch (err) {
       onShowToast?.(
         crawlCancelledRef.current
-          ? { type: 'info', title: 'Đã dừng quét tài khoản' }
+          ? crawlResultToast(null, true)
           : errorToast(err, { title: 'Không quét được tài khoản' })
       )
     } finally {
       clearInterval(elapsedTimer)
+      unlistenProgress?.()
       crawlTaskRef.current = null
       setIsCrawling(false)
       setIsCancellingCrawl(false)
@@ -395,13 +390,13 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
     }
   }
 
-  // Dừng thật tiến trình quét đang chạy phía Python
+  // Dừng thật tiến trình quét đang chạy phía Python, giữ lại phần đã quét được
   const handleCancelCrawl = async () => {
     const taskId = crawlTaskRef.current
     if (!taskId) return
     crawlCancelledRef.current = true
     setIsCancellingCrawl(true)
-    await cancelExtraction(taskId)
+    await stopCrawl(taskId)
   }
 
   // Chế độ "Hỏi trước khi tải": undefined = dùng thư mục mặc định, null = người dùng bỏ chọn
@@ -1209,10 +1204,10 @@ function AccountDownloader({ onShowToast, dlOptions = {} }) {
                 type="button"
                 className="pane-cancel-btn"
                 onClick={handleCancelCrawl}
-                title="Dừng tiến trình quét đang chạy"
+                title="Dừng quét và giữ lại các tệp đã tìm thấy"
               >
                 <IconClose className="w-3 h-3" />
-                <span>Hủy</span>
+                <span>Dừng</span>
               </button>
             )}
           </div>

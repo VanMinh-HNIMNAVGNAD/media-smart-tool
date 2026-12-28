@@ -4,6 +4,7 @@
  * Protocol: Mỗi request/response là 1 dòng JSON (newline-delimited).
  * Request:  {"id": "<uuid>", "action": "extract"|"crawl"|"resolve", "url": "...", ...args}
  * Response: {"id": "<uuid>", "success": true|false, "data": {...} | "error": "..."}
+ * Giữa chừng (chỉ "crawl"): {"id": "<uuid>", "event": "progress", "files": N}
  */
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use log::{error, info, warn};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{broadcast, oneshot, Mutex};
 
 /// Giới hạn số lần restart liên tiếp khi worker bị crash liên tục
 pub const MAX_CONSECUTIVE_RESTARTS: u32 = 3;
@@ -30,6 +31,17 @@ const CRAWL_MAX_SECS: u64 = 660;
 /// Python nhận ngân sách ít hơn mốc chờ của Rust chừng này giây, đủ để
 /// dọn tiến trình con và gửi kết quả (dù dở dang) về kịp trước khi Rust bỏ cuộc.
 const BUDGET_MARGIN_SECS: u64 = 10;
+
+/// Chờ worker gom kết quả dở dang sau lệnh dừng sớm; quá mốc này thì huỷ hẳn.
+pub const STOP_GRACE: Duration = Duration::from_secs(10);
+
+/// Số tệp một lượt quét đã tìm thấy tới lúc này
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrawlProgress {
+    pub task_id: String,
+    pub files: u64,
+}
 
 /// Trạng thái vòng đời của Python worker
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +92,7 @@ pub struct SidecarManager {
     cli_path: PathBuf,
     spawn_lock: Arc<Mutex<()>>,
     lifecycle: Arc<Mutex<LifecycleState>>,
+    progress_tx: broadcast::Sender<CrawlProgress>,
 }
 
 impl SidecarManager {
@@ -96,7 +109,13 @@ impl SidecarManager {
                 last_spawn_time: None,
                 last_error: None,
             })),
+            progress_tx: broadcast::channel(64).0,
         }
+    }
+
+    /// Nhận tiến độ của mọi lượt quét do UI khởi động
+    pub fn subscribe_progress(&self) -> broadcast::Receiver<CrawlProgress> {
+        self.progress_tx.subscribe()
     }
 
     /// Tạo SidecarManager và khởi động Python worker ngay
@@ -478,6 +497,17 @@ impl SidecarManager {
                             match serde_json::from_str::<Value>(&line) {
                                 Ok(val) => {
                                     let req_id = val.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                                    // Thông điệp giữa chừng: request vẫn đang chạy, giữ nguyên `pending`
+                                    if val.get("event").is_some() {
+                                        if let Some(task_id) = req_id.strip_prefix("ui_") {
+                                            let files = val.get("files").and_then(|v| v.as_u64()).unwrap_or(0);
+                                            // Lỗi = chưa có ai lắng nghe
+                                            let _ = mgr_clone_for_read
+                                                .progress_tx
+                                                .send(CrawlProgress { task_id: task_id.to_string(), files });
+                                        }
+                                        continue;
+                                    }
                                     let mut map = pending_read.lock().await;
                                     if let Some(reply_tx) = map.remove(&req_id) {
                                         let success = val.get("success").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -770,8 +800,34 @@ impl SidecarManager {
         Ok(())
     }
 
-    /// Gửi lệnh huỷ cho một request-id nội bộ và trả lời caller đang chờ (nếu còn).
-    async fn cancel_request_id(&self, target_id: &str, reply: &str) -> Result<(), String> {
+    /// Dừng sớm một lượt quét nhưng GIỮ phần đã quét: bên gọi `crawl_profile` nhận kết
+    /// quả dở dang như bình thường. Worker không trả lời trong `grace` thì huỷ hẳn.
+    pub async fn stop_crawl(&self, task_id: &str, grace: Duration) -> Result<(), String> {
+        let target = task_id.trim();
+        if target.is_empty() {
+            return Err("Thiếu mã tác vụ cần dừng".to_string());
+        }
+        let target_id = format!("ui_{target}");
+        let pending = self.send_control("stop", &target_id).await?;
+        info!("[Sidecar] Đã gửi lệnh dừng sớm cho '{target_id}'");
+
+        let deadline = std::time::Instant::now() + grace;
+        while pending.lock().await.contains_key(&target_id) {
+            if std::time::Instant::now() >= deadline {
+                warn!("[Sidecar] '{target_id}' không dừng kịp sau {grace:?} — huỷ hẳn");
+                return self.cancel_request_id(&target_id, "Đã huỷ theo yêu cầu.").await;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(())
+    }
+
+    /// Gửi lệnh điều khiển (`cancel` / `stop`) cho một request đang chạy; trả về bảng `pending`.
+    async fn send_control(
+        &self,
+        action: &str,
+        target_id: &str,
+    ) -> Result<Arc<Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>>, String> {
         let (tx, pending) = {
             let lock = self.inner.lock().await;
             match lock.as_ref() {
@@ -779,19 +835,25 @@ impl SidecarManager {
                 None => return Err("Python worker chưa sẵn sàng".to_string()),
             }
         };
-
-        // 1. Báo Python kill tiến trình con. Dùng oneshot bỏ đi vì không cần phản hồi.
-        let cancel_id = next_req_id();
+        // Dùng oneshot bỏ đi vì không cần phản hồi.
+        let control_id = next_req_id();
         let line = serde_json::to_string(&json!({
-            "id": cancel_id,
-            "action": "cancel",
+            "id": control_id,
+            "action": action,
             "target": target_id,
         }))
         .map_err(|e| format!("Serialize error: {e}"))?;
         let (throwaway_tx, _throwaway_rx) = oneshot::channel();
-        tx.send((cancel_id, line, throwaway_tx))
+        tx.send((control_id, line, throwaway_tx))
             .await
             .map_err(|_| "Không gửi được lệnh huỷ tới Python worker".to_string())?;
+        Ok(pending)
+    }
+
+    /// Gửi lệnh huỷ cho một request-id nội bộ và trả lời caller đang chờ (nếu còn).
+    async fn cancel_request_id(&self, target_id: &str, reply: &str) -> Result<(), String> {
+        // 1. Báo Python kill tiến trình con.
+        let pending = self.send_control("cancel", target_id).await?;
 
         // 2. Giải phóng caller ngay. Python vẫn sẽ trả một response cho request này,
         //    lúc đó không còn ai trong `pending` nên nó bị bỏ qua — đúng như mong muốn.
@@ -1429,6 +1491,67 @@ for line in sys.stdin:
         mgr.stop().await;
         let _ = std::fs::remove_file(&script_path);
         let _ = std::fs::remove_file(&child_pid_path);
+    }
+
+    /// Worker giả: báo tiến độ rồi chờ; `stop` thì trả kết quả dở dang (trừ khi bị đơ).
+    async fn progress_worker(ignores_stop: bool) -> (SidecarManager, PathBuf) {
+        let script_path = std::env::temp_dir().join(format!("test_sidecar_progress_{}.py", uuid::Uuid::new_v4()));
+        let body = r#"import sys, json
+def emit(obj):
+    print(json.dumps(obj), flush=True)
+for line in sys.stdin:
+    req = json.loads(line)
+    action = req.get("action")
+    if action == "crawl":
+        emit({"id": req["id"], "event": "progress", "files": 7})
+    elif action == "stop" and not IGNORES_STOP:
+        emit({"id": req["target"], "success": True, "data": {"media": [1, 2]}})
+"#
+        .replace("IGNORES_STOP", if ignores_stop { "True" } else { "False" });
+        std::fs::write(&script_path, body).expect("Tạo mock script");
+        (SidecarManager::new(script_path.clone()).await, script_path)
+    }
+
+    /// Tiến độ quét được phát ra ngoài và KHÔNG bị coi là phản hồi cuối cùng; dừng sớm
+    /// thì bên gọi nhận phần đã quét thay vì lỗi "Đã huỷ".
+    #[tokio::test]
+    async fn crawl_progress_is_broadcast_and_stop_returns_partial_result() {
+        let (mgr, script_path) = progress_worker(false).await;
+        let mut progress = mgr.subscribe_progress();
+        let m = mgr.clone();
+        let crawl = tokio::spawn(async move {
+            m.crawl_profile("https://example.com/u", Some(0), None, None, None, None, None, Some("t1")).await
+        });
+
+        let msg = tokio::time::timeout(Duration::from_secs(10), progress.recv()).await.expect("Phải có tiến độ").unwrap();
+        assert_eq!(msg, CrawlProgress { task_id: "t1".to_string(), files: 7 });
+        assert!(!crawl.is_finished(), "Thông điệp tiến độ không được kết thúc request");
+
+        mgr.stop_crawl("t1", Duration::from_secs(10)).await.unwrap();
+        let data = crawl.await.unwrap().expect("Dừng sớm phải trả về phần đã quét");
+        assert_eq!(data["media"].as_array().map(Vec::len), Some(2));
+
+        mgr.stop().await;
+        let _ = std::fs::remove_file(&script_path);
+    }
+
+    /// Worker không phản hồi lệnh dừng: hết thời gian chờ thì huỷ hẳn, UI không bị kẹt.
+    #[tokio::test]
+    async fn stop_falls_back_to_cancel_when_worker_does_not_answer() {
+        let (mgr, script_path) = progress_worker(true).await;
+        let mut progress = mgr.subscribe_progress();
+        let m = mgr.clone();
+        let crawl = tokio::spawn(async move {
+            m.crawl_profile("https://example.com/u", Some(0), None, None, None, None, None, Some("t2")).await
+        });
+        tokio::time::timeout(Duration::from_secs(10), progress.recv()).await.expect("Phải có tiến độ").unwrap();
+
+        mgr.stop_crawl("t2", Duration::from_millis(300)).await.unwrap();
+        let err = tokio::time::timeout(Duration::from_secs(5), crawl).await.expect("Không được treo").unwrap().unwrap_err();
+        assert!(err.contains("huỷ"), "{err}");
+
+        mgr.stop().await;
+        let _ = std::fs::remove_file(&script_path);
     }
 
     /// Nhiều yêu cầu cùng lúc, worker trả lời LỘN THỨ TỰ, chen dòng rác, phản hồi cho

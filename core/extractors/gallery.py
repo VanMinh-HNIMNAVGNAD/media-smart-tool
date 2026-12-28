@@ -17,12 +17,15 @@ from .base import BaseExtractor
 from .media_probe import MANIFEST_EXTS, VIDEO_FILE_EXTS
 from .ytdlp import YtDlpExtractor
 from ..cancellation import (
+    RequestCancelled,
     RequestTimedOut,
     attach_request,
     current_request_id,
     detach_request,
+    is_stopping,
     raise_if_cancelled,
     remaining_time,
+    report_files_found,
 )
 from ..models import (
     MediaMetadata,
@@ -69,6 +72,15 @@ class GalleryDlExtractor(BaseExtractor):
     # gallery-dl cắt chính xác theo bài và dừng gọi API ngay khi đủ. (Bản gallery-dl
     # cũ không biết tuỳ chọn `-o post-range` thì bỏ qua, không báo lỗi.)
     _POST_RANGE_CATEGORIES = frozenset({"onlyhaven"})
+
+    # Mỗi tệp là một bài riêng (gallery-dl không cho biết ảnh nào cùng bài). Facebook còn
+    # phải mở từng trang ảnh, 1-2 giây mỗi tệp: nới --range gấp 5 lần làm "20 bài" thành
+    # 100 lượt tải trang rồi bỏ 80, lâu tới mức tưởng app bị treo.
+    _ONE_FILE_PER_POST_CATEGORIES = frozenset({"facebook"})
+    # Danh sách chỉ có một loại media: lọc ảnh/video không loại bỏ gì nên không cần lấy dư
+    _FB_SINGLE_TYPE_RE = re.compile(
+        r"^https?://(?:[\w-]+\.)*(?:facebook|fb)\.com/[^?#]+/(?:photos|videos)/?(?:[?#]|$)", re.IGNORECASE
+    )
 
     # Extractor kiểu kemono: ID bài đăng nằm ở trường `id` (ID tệp bị đổi sang
     # `file_id`), không có post_id/post_url. Thiếu khoá này thì mỗi TỆP bị coi là
@@ -220,7 +232,7 @@ class GalleryDlExtractor(BaseExtractor):
         # đúng loại người dùng yêu cầu (vd. tài khoản Instagram xen kẽ reel và ảnh).
         fetch_last = last_post
         filtering = media_type in ("image", "video")
-        if last_post > 0 and filtering and not x_timelines:
+        if last_post > 0 and filtering and not x_timelines and not self._FB_SINGLE_TYPE_RE.match(profile_url):
             fetch_last = last_post + min(last_post, self._TYPE_FILTER_HEADROOM)
         if x_timelines:
             raw_entries, code, stderr, timed_out = self._crawl_x_media(
@@ -239,6 +251,8 @@ class GalleryDlExtractor(BaseExtractor):
 
         has_media = any(isinstance(x, list) and len(x) >= 2 and x[0] == 3 for x in raw_entries)
         if not has_media:
+            if is_stopping():
+                raise RequestCancelled(current_request_id())
             if timed_out:
                 raise RuntimeError(
                     "Hết thời gian quét trước khi lấy được bài đăng nào. "
@@ -287,7 +301,7 @@ class GalleryDlExtractor(BaseExtractor):
             kind = "ảnh" if media_type == "image" else "video"
             result.notice = f'Không tìm thấy {kind} trong phạm vi đã quét. Hãy đổi khoảng bài hoặc chọn "Tất cả".'
         if timed_out:
-            result.stats = f"{result.stats} (dừng sớm vì hết thời gian)"
+            result.stats = f"{result.stats} {self.ended_early_note()}"
         return result
 
     def _matching_posts(
@@ -349,6 +363,9 @@ class GalleryDlExtractor(BaseExtractor):
             elif category in self._POST_RANGE_CATEGORIES:
                 cmd.extend(["-o", f"post-range=1-{last_post}"])
                 limit_desc = f"post-range=1-{last_post}"
+            elif category in self._ONE_FILE_PER_POST_CATEGORIES:
+                cmd.extend(["--range", f"1-{last_post}"])
+                limit_desc = f"posts 1-{last_post}"
             else:
                 budget = min(
                     self._MAX_RANGE_FILES,
@@ -360,7 +377,7 @@ class GalleryDlExtractor(BaseExtractor):
 
         self.log(f"gallery-dl crawl ({limit_desc}): {url}")
         try:
-            code, stdout, stderr = self.run_process(cmd, timeout=timeout)
+            code, stdout, stderr = self.run_process(cmd, timeout=timeout, on_stdout_line=self._count_media_line)
         finally:
             self._cleanup_cookie(tmp_cookie)
 
@@ -385,7 +402,7 @@ class GalleryDlExtractor(BaseExtractor):
         max_children = min(len(queued), last_post if last_post > 0 else 25)
         for child_url in queued[:max_children]:
             left = remaining_time()
-            if left is not None and left < 3:
+            if is_stopping() or (left is not None and left < 3):
                 timed_out = True
                 break
             self.log(f"gallery-dl chuyển tiếp URL con ({limit_desc}): {child_url}")
@@ -405,6 +422,12 @@ class GalleryDlExtractor(BaseExtractor):
                 break
         media_found = any(isinstance(x, list) and len(x) >= 2 and x[0] == 3 for x in collected)
         return collected, (0 if media_found else last_code), "\n".join(stderr_parts), timed_out
+
+    @staticmethod
+    def _count_media_line(line: str) -> None:
+        """Một dòng `[3, url, {...}]` của output.jsonl = một tệp vừa tìm thấy."""
+        if re.match(r"\s*\[\s*3\s*,", line):
+            report_files_found()
 
     # ── Trang Media của X ────────────────────────────────────────────────
     # 11/2026 X tách trang Media thành hai timeline riêng (UserPhotoTimeline /

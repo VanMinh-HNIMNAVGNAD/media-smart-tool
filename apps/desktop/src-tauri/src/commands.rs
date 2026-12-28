@@ -347,6 +347,14 @@ pub async fn cancel_extraction(state: State<'_, AppState>, task_id: String) -> R
     Ok(true)
 }
 
+/// Dừng sớm một lượt quét tài khoản, giữ lại phần đã quét được: lệnh `crawl_profile`
+/// đang chờ sẽ trả về kết quả dở dang.
+#[tauri::command]
+pub async fn stop_crawl(state: State<'_, AppState>, task_id: String) -> Result<bool, String> {
+    state.sidecar.stop_crawl(&task_id, crate::sidecar::STOP_GRACE).await?;
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn get_sidecar_status(state: State<'_, AppState>) -> Result<SidecarStatusInfo, String> {
     let status = state.sidecar.status().await;

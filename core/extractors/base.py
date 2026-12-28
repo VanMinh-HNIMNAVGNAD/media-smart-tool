@@ -9,10 +9,15 @@ import sys
 import signal
 import shutil
 import subprocess
-from typing import List, Optional, Tuple, Dict, Any
+import threading
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..cancellation import (
+    attach_request,
     cap_timeout,
+    current_request_id,
+    is_stopping,
     raise_if_cancelled,
     register_process,
     unregister_process,
@@ -20,6 +25,8 @@ from ..cancellation import (
 
 # Đuôi stderr mà run_process() gắn vào khi phải kill tiến trình vì quá giờ
 TIMEOUT_MARK = "Timeout after"
+# ... và khi người dùng dừng sớm lượt quét
+STOPPED_MARK = "Stopped by user"
 
 # Ảnh đại diện, ảnh bìa trang cá nhân và tài nguyên giao diện của các mạng xã hội:
 # không bao giờ là media của bài viết. Bài X mà video đã bị gỡ từng ra "album 4 ảnh"
@@ -35,6 +42,50 @@ SOCIAL_DECOR_URL_PARTS = (
 )
 
 
+class _LineStreamer:
+    """Đọc stdout theo TỪNG DÒNG trong lúc tiến trình còn chạy.
+
+    ``Popen.communicate()`` chỉ trả dữ liệu khi tiến trình kết thúc, nên không thể
+    báo tiến độ. `communicate()` ở đây có cùng cách dùng: ném TimeoutExpired khi quá
+    giờ, và gọi lại sau khi kill thì trả về phần đã đọc được.
+    """
+
+    def __init__(self, proc: subprocess.Popen, on_line: Callable[[str], None]):
+        self._proc = proc
+        self._out: List[str] = []
+        self._err: List[str] = []
+        req_id = current_request_id()
+
+        def read_stdout() -> None:
+            attach_request(req_id)  # luồng mới: on_line cần biết mình thuộc request nào
+            for line in proc.stdout:
+                self._out.append(line)
+                on_line(line)
+
+        def read_stderr() -> None:
+            for line in proc.stderr:
+                self._err.append(line)
+
+        self._threads = [
+            threading.Thread(target=target, name="crwl-read", daemon=True)
+            for target in (read_stdout, read_stderr)
+        ]
+        for thread in self._threads:
+            thread.start()
+
+    def communicate(self, timeout: float) -> Tuple[str, str]:
+        deadline = time.monotonic() + timeout
+        self._proc.wait(timeout=timeout)
+        for thread in self._threads:
+            thread.join(max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():  # tiến trình cháu còn giữ ống dẫn
+                raise subprocess.TimeoutExpired(self._proc.args, timeout)
+        return "".join(self._out), "".join(self._err)
+
+    def partial(self) -> Tuple[str, str]:
+        return "".join(self._out), "".join(self._err)
+
+
 class BaseExtractor:
     """Lớp cơ sở cho các engine trích xuất"""
 
@@ -43,8 +94,14 @@ class BaseExtractor:
 
     @staticmethod
     def is_timeout(code: int, stderr: str) -> bool:
-        """run_process() đã kill tiến trình vì quá giờ (stdout có thể vẫn có dữ liệu dở dang)."""
-        return code == -1 and TIMEOUT_MARK in (stderr or "")
+        """run_process() đã kill tiến trình vì quá giờ hoặc vì người dùng dừng sớm
+        (stdout có thể vẫn có dữ liệu dở dang)."""
+        return code == -1 and any(mark in (stderr or "") for mark in (TIMEOUT_MARK, STOPPED_MARK))
+
+    @staticmethod
+    def ended_early_note() -> str:
+        """Ghi chú cho kết quả dở dang (khi is_timeout() đúng)."""
+        return "(đã dừng theo yêu cầu)" if is_stopping() else "(dừng sớm vì hết thời gian)"
 
     @staticmethod
     def log(msg: str) -> None:
@@ -92,8 +149,12 @@ class BaseExtractor:
         timeout: float = 60,
         cwd: Optional[str] = None,
         env: Optional[Dict[str, str]] = None,
+        on_stdout_line: Optional[Callable[[str], None]] = None,
     ) -> Tuple[int, str, str]:
         """Thực thi tiến trình và thu thập kết quả với timeout.
+
+        `on_stdout_line`: được gọi với từng dòng stdout ngay khi tiến trình in ra.
+        Người dùng dừng sớm lượt quét thì trả về phần đã đọc được, như khi quá giờ.
 
         Dùng Popen + os.killpg để đảm bảo kill toàn bộ process group
         (bao gồm child processes của yt-dlp/gallery-dl) khi timeout.
@@ -113,6 +174,8 @@ class BaseExtractor:
 
         # Đã bị huỷ trước khi kịp chạy thì đừng khởi động tiến trình nào nữa.
         raise_if_cancelled()
+        if is_stopping():
+            return -1, "", STOPPED_MARK
         # Không chạy quá ngân sách thời gian Rust cấp cho request; hết hẳn thì
         # cap_timeout() ném RequestTimedOut để dispatcher không thử engine kế tiếp.
         timeout = cap_timeout(timeout)
@@ -135,11 +198,15 @@ class BaseExtractor:
             )
             # Đăng ký để lệnh huỷ có thể kill cả nhóm tiến trình này.
             register_process(proc)
+            streamer = _LineStreamer(proc, on_stdout_line) if on_stdout_line else None
+            reader = streamer or proc
             try:
-                stdout, stderr = proc.communicate(timeout=timeout)
+                stdout, stderr = reader.communicate(timeout=timeout)
                 # Tiến trình vừa kết thúc có thể vì BỊ KILL do huỷ, chứ không phải
                 # chạy xong. Ném RequestCancelled để dispatcher không thử engine kế tiếp.
                 raise_if_cancelled()
+                if is_stopping():
+                    return -1, stdout, f"{stderr.strip()}\n{STOPPED_MARK}".strip()
                 return proc.returncode, stdout, stderr
             except subprocess.TimeoutExpired:
                 self.warn(f"Command timed out ({timeout:.0f}s): {' '.join(cmd[:4])}...")
@@ -168,9 +235,10 @@ class BaseExtractor:
                 # (output.jsonl) in từng mục ngay khi có, nên quét dở vẫn dùng được.
                 partial_out, partial_err = "", ""
                 try:
-                    partial_out, partial_err = proc.communicate(timeout=3)
+                    partial_out, partial_err = reader.communicate(timeout=3)
                 except Exception:
-                    pass
+                    if streamer:
+                        partial_out, partial_err = streamer.partial()
                 raise_if_cancelled()
                 tail = f"{TIMEOUT_MARK} {timeout:.0f} seconds"
                 return -1, partial_out or "", f"{(partial_err or '').strip()}\n{tail}".strip()

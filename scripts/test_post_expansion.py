@@ -204,7 +204,7 @@ def run_test_2(iteration: int) -> bool:
         "https://www.instagram.com/p/POST3/": _ig_full_post("POST3", 3),
     }
 
-    def fake_run_process(cmd, timeout=60, cwd=None, env=None):
+    def fake_run_process(cmd, timeout=60, cwd=None, env=None, on_stdout_line=None):
         url = cmd[-1]
         if url in post_payloads:
             calls["posts"].append(url)

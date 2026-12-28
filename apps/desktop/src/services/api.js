@@ -172,6 +172,27 @@ export async function cancelExtraction(taskId) {
 }
 
 /**
+ * Dừng sớm một lượt quét tài khoản nhưng GIỮ phần đã quét: `crawlProfile()` đang chờ
+ * sẽ trả về kết quả dở dang thay vì báo lỗi "Đã huỷ".
+ */
+export async function stopCrawl(taskId) {
+  if (!taskId) return false
+  try {
+    return await invoke('stop_crawl', { taskId })
+  } catch (err) {
+    console.warn('Không gửi được lệnh dừng quét:', err)
+    return false
+  }
+}
+
+/** Số tệp lượt quét `taskId` đã tìm thấy, cập nhật trong lúc quét. */
+export function onCrawlProgress(callback, taskId) {
+  return listen('crawl-progress', ({ payload }) => {
+    if (payload?.taskId === taskId) callback(payload.files)
+  })
+}
+
+/**
  * Huỷ tác vụ tải xuống đang chạy (video, audio, ảnh, album ZIP).
  * Lệnh này kill toàn bộ tiến trình con (yt-dlp, ffmpeg, curl) và xoá sạch 100% tệp tạm dở dang.
  */

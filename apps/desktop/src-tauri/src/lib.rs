@@ -15,7 +15,8 @@ use db::Database;
 use log::LevelFilter;
 use sidecar::SidecarManager;
 use settings::SettingsManager;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
+use tokio::sync::broadcast::error::RecvError;
 
 /// Chu kỳ dọn lịch sử quá hạn khi app để chạy nhiều ngày liền.
 const HISTORY_PURGE_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -57,6 +58,21 @@ pub fn run() {
             // thì người dùng nhìn màn hình trắng. send_request() đã tự chờ worker
             // sẵn sàng nên việc hoãn khởi động là an toàn.
             let sidecar = Arc::new(SidecarManager::new_idle(cli_path));
+            // Chuyển tiến độ quét tài khoản (số tệp đã tìm thấy) từ Python sang UI
+            let mut progress = sidecar.subscribe_progress();
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match progress.recv().await {
+                        Ok(update) => {
+                            let _ = app_handle.emit("crawl-progress", update);
+                        }
+                        Err(RecvError::Lagged(_)) => {} // bỏ lỡ vài số cũ, số sau vẫn đúng
+                        Err(RecvError::Closed) => break,
+                    }
+                }
+            });
+
             let sidecar_boot = Arc::clone(&sidecar);
             tauri::async_runtime::spawn(async move {
                 sidecar_boot.start_worker().await;
@@ -72,6 +88,7 @@ pub fn run() {
             commands::resolve_short_url,
             // ── Python Sidecar lifecycle ──────────────────────────────────
             commands::cancel_extraction,
+            commands::stop_crawl,
             commands::get_sidecar_status,
             commands::restart_sidecar,
             // ── Downloads (yt-dlp native Rust) ────────────────────────────

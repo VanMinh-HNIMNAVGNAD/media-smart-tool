@@ -15,6 +15,7 @@ from typing import Optional, List, Dict, Any, Tuple
 from .base import BaseExtractor
 from .media_probe import AUDIO_FILE_EXTS, DIRECT_MEDIA_EXTS, MediaProbe, ProbeInfo, path_ext
 from . import ytdlp_runtime
+from ..cancellation import RequestCancelled, current_request_id, is_stopping, report_files_found
 from ..models import (
     MediaMetadata,
     StreamFormat,
@@ -559,9 +560,13 @@ class YtDlpExtractor(BaseExtractor):
             cmd.extend(["--playlist-items", range_spec])
         cmd.append(url)
 
+        def count_entry(line: str) -> None:
+            if line.startswith("{"):  # --dump-json: mỗi video một dòng JSON
+                report_files_found()
+
         self.log(f"yt-dlp playlist ({range_spec or 'all'}): {url}")
         try:
-            code, stdout, stderr = self.run_process(cmd, timeout=timeout)
+            code, stdout, stderr = self.run_process(cmd, timeout=timeout, on_stdout_line=count_entry)
         finally:
             if tmp_cookie and os.path.exists(tmp_cookie):
                 try:
@@ -571,6 +576,8 @@ class YtDlpExtractor(BaseExtractor):
 
         timed_out = self.is_timeout(code, stderr)
         if code != 0 and not stdout.strip():
+            if is_stopping():
+                raise RequestCancelled(current_request_id())
             if timed_out:
                 raise RuntimeError(
                     f"Quét quá thời gian {timeout}s. Hãy giảm số lượng cần quét hoặc chọn 'Khoảng' nhỏ hơn."
@@ -590,7 +597,7 @@ class YtDlpExtractor(BaseExtractor):
             result.stats = f"Đã quét {len(result.media)} tệp phương tiện"
         if timed_out and result.media:
             # --flat-playlist in từng mục ngay khi có: trả về phần đã quét được
-            result.stats = f"{result.stats} (dừng sớm vì hết thời gian)"
+            result.stats = f"{result.stats} {self.ended_early_note()}"
         return result
 
     # ─────────────────────────────────────────────────────────────────────────
